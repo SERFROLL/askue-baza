@@ -311,6 +311,77 @@ def morning_summary(conn, cfg):
     return png, cap
 
 
+STATUS = {"🔴": ("выше порога", "#c62828"), "🟠": ("проверить", "#e65100"), "🟢": ("норма", "#2e7d32"),
+          "⚪": ("нет оценки", "#888888")}
+
+
+def evening_summary(conn, cfg, title="Вечерний отчёт"):
+    """Вечерний отчёт одной таблицей-картинкой: мощность сейчас, обычная ночная, расход за сегодня, оценка.
+    Возвращает (png, подпись)."""
+    from . import charts
+    tz = ZoneInfo(cfg["timezone"])
+    now = dt.datetime.now(tz)
+    today = now.date()
+    midnight = dt.datetime.combine(today, dt.time(0), tz)
+    cur = avg_power(conn, 5)  # за 5 минут: короткие пуски не дают ложных тревог
+    night = typical_night(conn, cfg)
+    energy = energy_day(conn, today)
+    t = tariff(cfg) or 0
+    rep = cfg["reports"]
+    rows, flagged, unknown, late = [], [], 0, []
+    objs = cfg_objects(cfg, with_total=False)
+    for o in objs:
+        now_kw, nk = cur.get(o["id"]), night.get(o["id"])
+        icon, _ = assess(o, now_kw, nk, rep)
+        kwh, since = energy.get(o["id"], (None, None))
+        mark = ""
+        if since and since - midnight > dt.timedelta(minutes=15):
+            mark = "*"
+            late.append("%s — с %s" % (o.get("short") or o["name"], since.astimezone(tz).strftime("%H:%M")))
+        label, color = STATUS[icon]
+        if icon in ("🔴", "🟠"):
+            flagged.append("%s (сейчас %s)" % (o["name"], _fmt(now_kw, 1, "кВт")))
+        elif icon == "⚪":
+            unknown += 1
+        rows.append((o.get("color"), [o.get("short") or o["name"], _fmt(now_kw, 1) if now_kw is not None else "—",
+                                      _fmt(nk, 1) if nk is not None else "—", _n(kwh) + mark,
+                                      _n(kwh * t) if t and kwh is not None else "—", (label, color)], False))
+    for o in cfg["objects"]:
+        if o.get("total"):
+            kwh, _ = energy.get(o["id"], (None, None))
+            kw = cur.get(o["id"])
+            rows.append((None, [o["name"], _fmt(kw, 1) if kw is not None else "—", "", _n(kwh),
+                                _n(kwh * t) if t and kwh is not None else "—", ""], True))
+    if flagged:
+        verdict = "Требуют проверки: %s." % ", ".join(flagged)
+    elif unknown == len(objs):
+        verdict = "Оценить пока нельзя: нет порогов и статистики ночного потребления."
+    elif unknown:
+        verdict = "Объекты, которые можно оценить, в норме. Без оценки: %d." % unknown
+    else:
+        verdict = "Все объекты в норме."
+    h1, h2 = rep["night_hours"]
+    footer = ["«Сейчас» — средняя мощность за последние 5 минут, кВт.",
+              "«Обычно ночью» — медиана часовых средних %02d:00–%02d:00 за %s прошлых суток, кВт." % (
+                  h1, h2, rep["typical_days"]),
+              "«Проверить» — сейчас больше обычной ночной в %s раза и больше %s; «выше порога» — больше night_max_kw." % (
+                  _fmt(rep["suspicious_factor"], 1).replace(",0", ""), _fmt(rep["suspicious_min_kw"], 1, "кВт"))]
+    if late:
+        footer.append("* Расход не с полуночи: " + "; ".join(late) + ".")
+    if t:
+        footer.append("₽ — по тарифу %s ₽/кВт·ч." % _fmt(t, 2).rstrip("0").rstrip(","))
+    sub = "Сегодня, %s, %s — на %s" % (today.strftime("%d.%m.%Y"), WEEKDAYS[today.weekday()], now.strftime("%H:%M"))
+    png = charts.table_png("%s — %s" % (title, cfg["site"].split(", ", 1)[-1]),
+                           [(sub, ["Объект", "сейчас", "обычно ночью", "за сегодня, кВт·ч", "₽", "оценка"], rows)],
+                           footer, [2.9, 1.15, 1.6, 1.95, 1.2, 1.6])
+    tot = next((o for o in cfg["objects"] if o.get("total")), None)
+    cap = "%s %s. %s" % (title, now.strftime("%d.%m.%Y %H:%M"), verdict)
+    if tot and energy.get(tot["id"], (None,))[0] is not None:
+        k = energy[tot["id"]][0]
+        cap += " Вся база за сегодня: %s кВт·ч (%s ₽)." % (_n(k), _n(k * t))
+    return png, cap
+
+
 def work_split_lines(conn, cfg, day):
     """Строки утренней сводки: энергия за сутки day в рабочее и нерабочее время по каждому объекту."""
     from . import worktime  # worktime сам импортирует report

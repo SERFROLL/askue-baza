@@ -65,7 +65,8 @@ def _finish(fig, ax, cfg, minutes, title, t_first=None):
 
 def table_png(title, blocks, footer, widths):
     """Таблица-картинка для Telegram (на телефоне текстовая таблица переносится и разваливается).
-    blocks: [(подзаголовок, [заголовки столбцов], [(цвет|None, [ячейки], жирная?)])]. Первый столбец — слева,
+    blocks: [(подзаголовок, [заголовки столбцов], [(цвет|None, [ячейки], жирная?)])]; ячейка — строка или
+    (строка, цвет текста). Первый столбец — слева,
     остальные — по правому краю. widths — относительные ширины столбцов."""
     n = sum(len(rows) + 2 for _, _, rows in blocks) + 1.2
     W = sum(widths)
@@ -93,8 +94,10 @@ def table_png(title, blocks, footer, widths):
             if color:
                 ax.add_patch(plt.Rectangle((0.06, y + 0.3), 0.17, 0.4, color=color, lw=0))
             for i, c in enumerate(cells):
-                ax.text(0.33 if i == 0 else xs[i] - 0.08, y + 0.5, c, fontsize=11, va="center",
-                        ha="left" if i == 0 else "right", fontweight="bold" if bold else "normal")
+                c, fg = c if isinstance(c, tuple) else (c, "black")  # (текст, цвет) — цветная ячейка
+                ax.text(0.33 if i == 0 else xs[i] - 0.08, y + 0.5, c, fontsize=11, va="center", color=fg,
+                        ha="left" if i == 0 else "right",
+                        fontweight="bold" if bold or fg != "black" else "normal")
             y += 1
         y += 0.4
     for line in footer:

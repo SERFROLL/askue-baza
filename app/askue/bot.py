@@ -149,15 +149,22 @@ class Bot:
 
     def morning(self, c, cfg, to=None):
         """Утренняя сводка таблицей-картинкой; если картинка не получилась — прежним текстом."""
+        self.table(to or self.admins, lambda: report.morning_summary(c, cfg), lambda: report.morning_report(c, cfg))
+
+    def evening(self, c, cfg, to):
+        """Вечерний отчёт таблицей-картинкой; если картинка не получилась — прежним текстом."""
+        self.table(to, lambda: report.evening_summary(c, cfg), lambda: report.evening_report(c, cfg))
+
+    def table(self, to, make_png, make_text):
         try:
-            png, cap = report.morning_summary(c, cfg)
+            png, cap = make_png()
         except Exception as e:  # noqa: BLE001
-            log.error("утренняя сводка картинкой: %s", e)
+            log.error("отчёт картинкой: %s", e)
             png = None
         if not png:
-            self.broadcast(report.morning_report(c, cfg), to or self.admins, home_kb())
+            self.broadcast(make_text(), to, home_kb())
             return
-        for chat in to or self.admins:
+        for chat in to:
             try:
                 self.tg.photo(chat, png, cap, home_kb())
             except Exception as e:  # noqa: BLE001 — один недоступный чат не должен ронять бота
@@ -235,7 +242,16 @@ class Bot:
             elif text in ("/now", "сейчас"):
                 view = d.handle(c, chat_id, "S", admin)
             elif text in ("/report", "отчёт", "отчет"):
-                view = View("text", report.evening_report(c, self.cfg, title="Отчёт по запросу", full=admin), kb=home_kb())
+                view = None
+                if admin:
+                    try:
+                        png, cap = report.evening_summary(c, self.cfg, title="Отчёт по запросу")
+                        view = View("photo", cap, png, kb=home_kb())
+                    except Exception as e:  # noqa: BLE001
+                        log.error("отчёт по запросу картинкой: %s", e)
+                if view is None:
+                    view = View("text", report.evening_report(c, self.cfg, title="Отчёт по запросу", full=admin),
+                                kb=home_kb())
             elif text == "/status" and admin:
                 view = d.handle(c, chat_id, "C", admin)
             elif text in ("/help", "help", "помощь"):
@@ -283,7 +299,7 @@ class Bot:
         if now.time() >= evening and _state_get(c, "evening_sent") != today:
             # полный отчёт — администраторам и всем, кто подписался кнопкой в меню
             full_to = list(dict.fromkeys(self.admins + [s for s in subscribers(c) if s not in self.guards]))
-            self.broadcast(report.evening_report(c, cfg), full_to, home_kb())
+            self.evening(c, cfg, full_to)
             if self.guards:
                 self.broadcast(report.evening_report(c, cfg, full=False), self.guards, home_kb())
             _state_set(c, "evening_sent", today)
