@@ -364,8 +364,12 @@ def evening_summary(conn, cfg, title="Вечерний отчёт"):
     footer = ["«Сейчас» — средняя мощность за последние 5 минут, кВт.",
               "«Обычно ночью» — медиана часовых средних %02d:00–%02d:00 за %s прошлых суток, кВт." % (
                   h1, h2, rep["typical_days"]),
-              "«Проверить» — сейчас больше обычной ночной в %s раза и больше %s; «выше порога» — больше night_max_kw." % (
-                  _fmt(rep["suspicious_factor"], 1).replace(",0", ""), _fmt(rep["suspicious_min_kw"], 1, "кВт"))]
+              "«Проверить» — сейчас больше обычной ночной в %s раза и больше %s." % (
+                  _fmt(rep["suspicious_factor"], 1).replace(",0", ""), _fmt(rep["suspicious_min_kw"], 1, "кВт").replace(",0", ""))]
+    thr = ["%s %s" % (o.get("short") or o["name"], _fmt(o["night_max_kw"], 1, "кВт").replace(",0", ""))
+           for o in objs if o.get("night_max_kw") is not None]
+    if thr:
+        footer.append("«Выше порога» — больше заданного ночного порога: " + ", ".join(thr) + ".")
     if late:
         footer.append("* Расход не с полуночи: " + "; ".join(late) + ".")
     if t:
