@@ -63,6 +63,49 @@ def _finish(fig, ax, cfg, minutes, title, t_first=None):
     return buf.getvalue()
 
 
+def table_png(title, blocks, footer, widths):
+    """Таблица-картинка для Telegram (на телефоне текстовая таблица переносится и разваливается).
+    blocks: [(подзаголовок, [заголовки столбцов], [(цвет|None, [ячейки], жирная?)])]. Первый столбец — слева,
+    остальные — по правому краю. widths — относительные ширины столбцов."""
+    n = sum(len(rows) + 2 for _, _, rows in blocks) + 1.2
+    W = sum(widths)
+    fig = plt.figure(figsize=(7.2, 0.36 * n + 0.25 + 0.2 * len(footer)))
+    ax = fig.add_axes([0.02, 0.0, 0.96, 1.0])
+    ax.axis("off")
+    ax.set_xlim(0, W)
+    ax.set_ylim(n + 0.35 * len(footer) + 0.2, -0.2)
+    ax.text(0, 0.5, title, fontsize=13.5, fontweight="bold", va="center")
+    xs = [sum(widths[:i + 1]) for i in range(len(widths))]
+    y = 1.4
+    for sub, head, rows in blocks:
+        ax.text(0, y + 0.3, sub, fontsize=11.5, fontweight="bold", color="#333333", va="center")
+        y += 1
+        for i, h in enumerate(head):
+            ax.text(0.05 if i == 0 else xs[i] - 0.08, y + 0.25, h, fontsize=9.5, color="#666666",
+                    ha="left" if i == 0 else "right", va="center")
+        ax.plot([0, W], [y + 0.55, y + 0.55], color="#999999", lw=0.8)
+        y += 0.6
+        for k, (color, cells, bold) in enumerate(rows):
+            if bold:
+                ax.plot([0, W], [y, y], color="#999999", lw=0.8)
+            elif k % 2:
+                ax.axhspan(y, y + 1, color="#f2f4f7", lw=0)
+            if color:
+                ax.add_patch(plt.Rectangle((0.06, y + 0.3), 0.17, 0.4, color=color, lw=0))
+            for i, c in enumerate(cells):
+                ax.text(0.33 if i == 0 else xs[i] - 0.08, y + 0.5, c, fontsize=11, va="center",
+                        ha="left" if i == 0 else "right", fontweight="bold" if bold else "normal")
+            y += 1
+        y += 0.4
+    for line in footer:
+        ax.text(0, y, line, fontsize=8.5, color="#666666", va="center")
+        y += 0.35
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=170, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def chart_objects(conn, cfg, minutes=180):
     """Мощность всех объектов: до 6 ч — линии (до 30 мин по 2-секундным данным, дольше по минутным
     средним), больше 6 ч — слоями по минутным средним."""

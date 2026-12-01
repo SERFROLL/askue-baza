@@ -147,6 +147,22 @@ class Bot:
             except Exception as e:  # noqa: BLE001 — один недоступный чат не должен ронять бота
                 log.error("не удалось отправить в %s: %s", c, e)
 
+    def morning(self, c, cfg, to=None):
+        """Утренняя сводка таблицей-картинкой; если картинка не получилась — прежним текстом."""
+        try:
+            png, cap = report.morning_summary(c, cfg)
+        except Exception as e:  # noqa: BLE001
+            log.error("утренняя сводка картинкой: %s", e)
+            png = None
+        if not png:
+            self.broadcast(report.morning_report(c, cfg), to or self.admins, home_kb())
+            return
+        for chat in to or self.admins:
+            try:
+                self.tg.photo(chat, png, cap, home_kb())
+            except Exception as e:  # noqa: BLE001 — один недоступный чат не должен ронять бота
+                log.error("не удалось отправить в %s: %s", chat, e)
+
     def render(self, chat_id, view, msg=None):
         """Показать экран: править текущее сообщение, если тип совпадает, иначе заменить новым."""
         if view is None:
@@ -272,7 +288,7 @@ class Bot:
                 self.broadcast(report.evening_report(c, cfg, full=False), self.guards, home_kb())
             _state_set(c, "evening_sent", today)
         if now.time() >= morning and _state_get(c, "morning_sent") != today:
-            self.broadcast(report.morning_report(c, cfg), self.admins, home_kb())
+            self.morning(c, cfg)
             _state_set(c, "morning_sent", today)
         self.alerts(now)
 

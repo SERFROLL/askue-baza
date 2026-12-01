@@ -222,10 +222,92 @@ def morning_report(conn, cfg):
     lines.append("")
     lines += work_split_lines(conn, cfg, y)
     lines.append("")
-    lines.append(period_energy_text(conn, cfg, month_start(cfg), None, "С начала месяца"))
+    # месяц того дня, за который сводка (1-го числа — весь прошлый месяц), по конец этого дня
+    m0 = dt.datetime.combine(y.replace(day=1), dt.time(0), tz)
+    lines.append(period_energy_text(conn, cfg, m0, dt.datetime.combine(y, dt.time(0), tz) + dt.timedelta(days=1),
+                                    "С начала месяца"))
     if tariff_note(cfg):
         lines.append(tariff_note(cfg))
     return "\n".join(lines)
+
+
+MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
+          "ноябрь", "декабрь"]
+WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+
+
+def _n(x):
+    """Целое с пробелом между тысячами; «—», если значения нет."""
+    return "—" if x is None else "{:,.0f}".format(x).replace(",", " ")
+
+
+def morning_summary(conn, cfg):
+    """Утренняя сводка одной таблицей-картинкой: прошлые сутки и месяц этих суток (рабочее / нерабочее, ₽).
+    Возвращает (png, подпись)."""
+    from . import charts, worktime  # worktime сам импортирует report
+    tz = ZoneInfo(cfg["timezone"])
+    y = dt.datetime.now(tz).date() - dt.timedelta(days=1)
+    a = dt.datetime.combine(y, dt.time(0), tz)
+    b = a + dt.timedelta(days=1)
+    m0 = dt.datetime.combine(y.replace(day=1), dt.time(0), tz)
+    t = tariff(cfg) or 0
+    h1, h2 = cfg["reports"].get("work_time", ["08:00", "19:00"])
+    prev = {}
+    for day, oid, kwh in _q(conn, "SELECT day, object_id, kwh FROM object_energy_day WHERE day >= %s AND day < %s",
+                            (y - dt.timedelta(days=7), y)):
+        if kwh is not None:
+            prev.setdefault(oid, []).append(kwh)
+    ed, _, t0d, _, _ = worktime.split(conn, cfg, a, b)
+    em, _, t0m, t1m, missing = worktime.split(conn, cfg, m0, b)
+    off, _ = worktime.off_days(cfg, y, y)
+    kind = ("выходной" if y.weekday() >= 5 else "праздник") if off else "рабочий день"
+
+    def row(o, e, last):
+        w, f = e.get(o["id"], {}).get("work", 0.0), e.get(o["id"], {}).get("off", 0.0)
+        s = w + f
+        cells = [o.get("short") or o["name"], _n(s), _n(s * t) if t else "—", _n(w),
+                 "%s · %d%%" % (_n(f), round(f / s * 100)) if s > 0.5 else _n(f), last(o, s)]
+        return (None if o.get("total") else o.get("color"), cells, bool(o.get("total")))
+
+    def vs_usual(o, s):
+        p = prev.get(o["id"])
+        if not p or t0d is None:
+            return ""
+        med = statistics.median(p)
+        return "%+.0f%%" % ((s - med) / med * 100) if med > 0.5 else ""
+
+    days_m = (t1m - t0m).total_seconds() / 86400 if t0m else 0
+
+    def per_day(o, s):
+        return _n(s / days_m) if days_m >= 0.5 else ""
+
+    head = ["Объект", "кВт·ч", "₽", "рабочее", "нерабочее", ""]
+    blocks = []
+    if t0d is not None:
+        blocks.append(("%s, %s — %s" % (y.strftime("%d.%m.%Y"), WEEKDAYS[y.weekday()], kind),
+                       head[:5] + ["к обычн."], [row(o, ed, vs_usual) for o in cfg["objects"]]))
+    if t0m is not None:
+        since = " (данные с %s)" % t0m.astimezone(tz).strftime("%d.%m %H:%M") if t0m - m0 > dt.timedelta(hours=1) else ""
+        blocks.append(("%s %d, %02d–%02d.%02d%s" % (MONTHS[y.month - 1].capitalize(), y.year, 1, y.day, y.month, since),
+                       head[:5] + ["в сутки"], [row(o, em, per_day) for o in cfg["objects"]]))
+    if not blocks:
+        return None, "Утренняя сводка за %s: данных нет." % y.strftime("%d.%m.%Y")
+    footer = ["Рабочее — будни по производственному календарю РФ %s–%s; нерабочее — %s–%s, выходные, праздники." % (h1, h2, h2, h1),
+              ("₽ — по тарифу %s ₽/кВт·ч. " % _fmt(t, 2).rstrip("0").rstrip(",") if t else "")
+              + "«к обычн.» — к медиане 7 прошлых суток; «в сутки» — в среднем за сутки месяца."]
+    if missing:
+        footer.append("Внимание: для %s г. праздники в календаре не заданы." % ", ".join(map(str, missing)))
+    png = charts.table_png("Утренняя сводка — %s" % cfg["site"].split(", ", 1)[-1], blocks, footer,
+                           [3.1, 1.25, 1.35, 1.35, 1.9, 1.35])
+    tot = next((o for o in cfg["objects"] if o.get("total")), None)
+    cap = "Утренняя сводка за %s." % y.strftime("%d.%m.%Y")
+    if tot:
+        for label, e, ok in (("за сутки", ed, t0d), (MONTHS[y.month - 1] + " с 1-го", em, t0m)):
+            if ok is not None:
+                v = e.get(tot["id"], {})
+                s = v.get("work", 0) + v.get("off", 0)
+                cap += " Вся база %s: %s кВт·ч (%s ₽)." % (label, _n(s), _n(s * t))
+    return png, cap
 
 
 def work_split_lines(conn, cfg, day):
