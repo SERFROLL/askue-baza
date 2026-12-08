@@ -56,11 +56,14 @@
 ## Развёртывание
 
 Работает с 23.11.2026 на виртуалке **192.168.107.10** (hostname 3s-iot, Ubuntu 24.04, выдал
-И. Сапронов), пользователь `admin3s`, вход по ключу `askue_ed25519` с 3S-WS03, sudo без пароля.
+И. Сапронов), пользователь `admin3s`, вход по ключу `askue_ed25519` только из сети базы (Wi-Fi или кабель 192.168.105.x), sudo без пароля.
+С 08.12.2026 работа ведётся с Mac: в `~/.ssh/config` хост `askue-vm` с `ProxyCommand ~/.ssh/askue-lan.sh`
+(соединение привязывается к адресу Mac в сети базы, мимо VPN Happ).
 Код лежит в `~/askue-baza` (рабочая копия git, принимает push напрямую), секреты — в `~/askue-baza/.env`.
 
 - Дашборд: **http://192.168.107.10:3000** (просмотр без входа; вход admin — пароль в `.env`).
-- Обновление с 3S-WS03: `powershell -File scripts\deploy.ps1` — push в GitHub и на виртуалку, пересборка.
+- Обновление с Mac: `sh scripts/deploy.sh` — push в GitHub и на виртуалку, пересборка.
+  (`scripts/deploy.ps1` — прежний вариант для ПК 3S-WS03 на Windows.)
 - Бот @askuerssbot работает. Новый чат: написать в нём боту `/id` (id попадёт и в журнал бота),
   вписать в `.env`: админов — в `TELEGRAM_CHAT_IDS`, охрану — в `TELEGRAM_GUARD_IDS`; `docker compose up -d`.
 
@@ -73,7 +76,8 @@ cd app
 python -m askue.poller --once --dry-run --config ../config/config.yaml
 ```
 
-На 3S-WS03 работает VPN, поэтому там нужно `MODBUS_SOURCE_IP=192.168.105.101`.
+Если на компьютере работает VPN, укажите адрес компьютера в сети базы: `MODBUS_SOURCE_IP=192.168.105.x`
+(на 3S-WS03 было 192.168.105.101).
 
 ## Правила
 
