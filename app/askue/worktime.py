@@ -109,3 +109,53 @@ def text(conn, cfg, start, end, label):
     if tariff_note(cfg):
         lines.append(tariff_note(cfg))
     return "\n".join(lines)
+
+
+WORK_COLOR, OFF_COLOR = "#f2a900", "#3a4a8c"   # полоса долей: жёлтая — рабочее, синяя — нерабочее
+
+
+def summary(conn, cfg, start, end, label):
+    """Рабочее / нерабочее время одной таблицей-картинкой с полосой долей. Возвращает (png, подпись) или (None, текст)."""
+    from . import charts
+    from .report import _n, tariff
+    tz = ZoneInfo(cfg["timezone"])
+    h1, h2 = cfg["reports"].get("work_time", ["08:00", "19:00"])
+    energy, hours, t0, t1, missing = split(conn, cfg, start, end)
+    if t0 is None:
+        return None, "Рабочее и нерабочее время, %s: за этот период данных нет (сбор идёт с 23.11.2026 15:09)." % label
+    t = tariff(cfg) or 0
+    hw, ho = hours.get("work", 0.0), hours.get("off", 0.0)
+    rows = []
+    for o in cfg["objects"]:
+        e = energy.get(o["id"], {"work": 0.0, "off": 0.0})
+        w, f = e["work"], e["off"]
+        s = w + f
+        aw, ao = _avg(w, hw), _avg(f, ho)
+        avg = "%s / %s" % (_fmt(aw, 1) if aw is not None else "—", _fmt(ao, 1) if ao is not None else "—")
+        bar = {"bar": [(w / s, WORK_COLOR), (f / s, OFF_COLOR)]} if s > 0.05 else ""
+        rows.append((None if o.get("total") else o.get("color"),
+                     [o.get("short") or o["name"], _n(s), _n(s * t) if t else "—", _n(w),
+                      "%s · %d%%" % (_n(f), round(f / s * 100)) if s > 0.5 else _n(f), avg, bar], bool(o.get("total"))))
+    sub = "%s: %s – %s" % (label[:1].upper() + label[1:], t0.astimezone(tz).strftime("%d.%m %H:%M"),
+                           t1.astimezone(tz).strftime("%d.%m %H:%M"))
+    footer = ["Часов с данными: рабочих %s, нерабочих %s." % (_fmt(hw, 0), _fmt(ho, 0)),
+              "Рабочее — будни по производственному календарю РФ %s–%s." % (h1, h2),
+              "Нерабочее — %s–%s, выходные и праздники (кВт·ч · доля от суммы)." % (h2, h1),
+              "«ср. кВт» — средняя мощность в рабочие / нерабочие часы.",
+              "Полоса: жёлтая — рабочее, синяя — нерабочее."]
+    if t:
+        footer.append("₽ — по тарифу %s ₽/кВт·ч." % _fmt(t, 2).rstrip("0").rstrip(","))
+    if missing:
+        footer.append("Внимание: для %s г. праздники в календаре не заданы — выходными считаются только сб и вс."
+                      % ", ".join(map(str, missing)))
+    png = charts.table_png("Рабочее и нерабочее время — %s" % cfg["site"].split(", ", 1)[-1],
+                           [(sub, ["Объект", "всего", "₽", "рабочее", "нерабочее", "ср. кВт", "доля"], rows)],
+                           footer, [2.5, 1.05, 1.15, 1.15, 1.9, 1.6, 1.25])
+    cap = "Рабочее и нерабочее время, %s." % label
+    tot = next((o for o in cfg["objects"] if o.get("total")), None)
+    if tot and tot["id"] in energy:
+        e = energy[tot["id"]]
+        s = e["work"] + e["off"]
+        if s > 0.5:
+            cap += " Вся база: %s кВт·ч (%s ₽), нерабочее %d %%." % (_n(s), _n(s * t), round(e["off"] / s * 100))
+    return png, cap

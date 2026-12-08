@@ -23,9 +23,9 @@ points:
   - {id: "M1.1", name: "M1 к.1 — Склад 1",              gateway: GW1, unit: 11, channel: 1}
   - {id: "M1.2", name: "M1 к.2 — Офис",                 gateway: GW1, unit: 11, channel: 2}
   - {id: "M1.3", name: "M1 к.3 — К11",                  gateway: GW1, unit: 11, channel: 3}
-  - {id: "M1.4", name: "M1 к.4 — линия на ВРУ С2 + С3", gateway: GW1, unit: 11, channel: 4}
-  - {id: "M2",   name: "M2 — Сторожка + компрессор",     gateway: GW1, unit: 12, channel: 1}
-  - {id: "M3",   name: "M3 — 3 ангар (линии 3 и 3.1)", gateway: GW2, unit: 21, channel: 1}
+  - {id: "M1.4", name: "M1 к.4 — линия на ВРУ С2 + С3", short: "M1 к.4 — ВРУ С2+С3", gateway: GW1, unit: 11, channel: 4}
+  - {id: "M2",   name: "M2 — Сторожка + компрессор", short: "M2 — Сторожка+компр.", gateway: GW1, unit: 12, channel: 1}
+  - {id: "M3",   name: "M3 — 3 ангар (линии 3 и 3.1)", short: "M3 — 3 ангар", gateway: GW2, unit: 21, channel: 1}
   - {id: "M4",   name: "M4 — Сервис 777",        gateway: GW2, unit: 22, channel: 1}
 
 # Объекты — то, за чем следят люди. terms: какие точки складывать (+) и вычитать (−).

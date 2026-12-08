@@ -79,8 +79,8 @@ def energy_day(conn, day):
     return {r[0]: (r[1], r[2]) for r in _q(conn, "SELECT object_id, kwh, t_first FROM object_energy_day WHERE day = %s", (day,))}
 
 
-def sparklines(conn, minutes=120, buckets=24):
-    """Мини-тренд за minutes минут из символов ▁▂▃▄▅▆▇█ (шкала своя у каждого объекта, от 0 до максимума)."""
+def spark_series(conn, minutes=120, buckets=24):
+    """{объект: [средняя мощность по интервалам, от старых к новым]} за minutes минут (None — нет данных)."""
     step = max(1, minutes // buckets)
     rows = _q(conn, """
         SELECT object_id, floor(extract(epoch FROM now() - ts) / 60 / %s)::int AS b, avg(p)
@@ -89,9 +89,13 @@ def sparklines(conn, minutes=120, buckets=24):
     data = {}
     for oid, b, p in rows:
         data.setdefault(oid, {})[b] = p
+    return {oid: [d.get(b) for b in range(buckets - 1, -1, -1)] for oid, d in data.items()}
+
+
+def sparklines(conn, minutes=120, buckets=24):
+    """Мини-тренд за minutes минут из символов ▁▂▃▄▅▆▇█ (шкала своя у каждого объекта, от 0 до максимума)."""
     out = {}
-    for oid, d in data.items():
-        series = [d.get(b) for b in range(buckets - 1, -1, -1)]
+    for oid, series in spark_series(conn, minutes, buckets).items():
         top = max([v for v in series if v is not None] + [0.1])
         out[oid] = "".join(" " if v is None else SPARK[min(7, int(v / top * 7.999))] for v in series)
     return out
@@ -315,7 +319,7 @@ STATUS = {"🔴": ("выше порога", "#c62828"), "🟠": ("провери
           "⚪": ("нет оценки", "#888888")}
 
 
-def evening_summary(conn, cfg, title="Вечерний отчёт"):
+def evening_summary(conn, cfg, title="Вечерний отчёт", full=True):
     """Вечерний отчёт одной таблицей-картинкой: мощность сейчас, обычная ночная, расход за сегодня, оценка.
     Возвращает (png, подпись)."""
     from . import charts
@@ -343,15 +347,17 @@ def evening_summary(conn, cfg, title="Вечерний отчёт"):
             flagged.append("%s (сейчас %s)" % (o["name"], _fmt(now_kw, 1, "кВт")))
         elif icon == "⚪":
             unknown += 1
-        rows.append((o.get("color"), [o.get("short") or o["name"], _fmt(now_kw, 1) if now_kw is not None else "—",
-                                      _fmt(nk, 1) if nk is not None else "—", _n(kwh) + mark,
-                                      _n(kwh * t) if t and kwh is not None else "—", (label, color)], False))
+        cells = [o.get("short") or o["name"], _fmt(now_kw, 1) if now_kw is not None else "—",
+                 _fmt(nk, 1) if nk is not None else "—", _n(kwh) + mark,
+                 _n(kwh * t) if t and kwh is not None else "—", (label, color)]
+        rows.append((o.get("color"), cells if full else cells[:3] + cells[5:], False))
     for o in cfg["objects"]:
         if o.get("total"):
             kwh, _ = energy.get(o["id"], (None, None))
             kw = cur.get(o["id"])
-            rows.append((None, [o["name"], _fmt(kw, 1) if kw is not None else "—", "", _n(kwh),
-                                _n(kwh * t) if t and kwh is not None else "—", ""], True))
+            cells = [o["name"], _fmt(kw, 1) if kw is not None else "—", "", _n(kwh),
+                     _n(kwh * t) if t and kwh is not None else "—", ""]
+            rows.append((None, cells if full else cells[:3] + cells[5:], True))
     if flagged:
         verdict = "Требуют проверки: %s." % ", ".join(flagged)
     elif unknown == len(objs):
@@ -370,19 +376,101 @@ def evening_summary(conn, cfg, title="Вечерний отчёт"):
            for o in objs if o.get("night_max_kw") is not None]
     if thr:
         footer.append("«Выше порога» — больше заданного ночного порога: " + ", ".join(thr) + ".")
-    if late:
+    if late and full:
         footer.append("* Расход не с полуночи: " + "; ".join(late) + ".")
-    if t:
+    if t and full:
         footer.append("₽ — по тарифу %s ₽/кВт·ч." % _fmt(t, 2).rstrip("0").rstrip(","))
     sub = "Сегодня, %s, %s — на %s" % (today.strftime("%d.%m.%Y"), WEEKDAYS[today.weekday()], now.strftime("%H:%M"))
-    png = charts.table_png("%s — %s" % (title, cfg["site"].split(", ", 1)[-1]),
-                           [(sub, ["Объект", "сейчас", "обычно ночью", "за сегодня, кВт·ч", "₽", "оценка"], rows)],
-                           footer, [2.9, 1.15, 1.6, 1.95, 1.2, 1.6])
+    head = ["Объект", "сейчас", "обычно ночью", "за сегодня, кВт·ч", "₽", "оценка"]
+    widths = [2.9, 1.15, 1.6, 1.95, 1.2, 1.6]
+    if not full:
+        head, widths = head[:3] + head[5:], [3.4, 1.6, 2.2, 2.2]
+    png = charts.table_png("%s — %s" % (title, cfg["site"].split(", ", 1)[-1]), [(sub, head, rows)], footer, widths)
     tot = next((o for o in cfg["objects"] if o.get("total")), None)
     cap = "%s %s. %s" % (title, now.strftime("%d.%m.%Y %H:%M"), verdict)
-    if tot and energy.get(tot["id"], (None,))[0] is not None:
+    if full and tot and energy.get(tot["id"], (None,))[0] is not None:
         k = energy[tot["id"]][0]
         cap += " Вся база за сегодня: %s кВт·ч (%s ₽)." % (_n(k), _n(k * t))
+    return png, cap
+
+
+def now_summary(conn, cfg):
+    """«Сводка сейчас» таблицей: мощность (среднее за несколько секунд), обычная ночная, оценка, тренд за 2 часа."""
+    from . import charts
+    tz = ZoneInfo(cfg["timezone"])
+    cur = now_power(conn, cfg)
+    night = typical_night(conn, cfg)
+    spark = spark_series(conn, 120, 40)
+    rows, flagged = [], []
+    for o in cfg["objects"]:
+        kw, _ = cur.get(o["id"], (None, None))
+        sp = {"spark": spark.get(o["id"]), "color": o.get("color") or "#555555"}
+        if o.get("total"):
+            rows.append((None, [o["name"], _fmt(kw, 1) if kw is not None else "—", "", "", sp], True))
+            continue
+        icon, _ = assess(o, kw, night.get(o["id"]), cfg["reports"])
+        label, color = STATUS[icon]
+        if icon in ("🔴", "🟠"):
+            flagged.append(o["name"])
+        nk = night.get(o["id"])
+        rows.append((o.get("color"), [o.get("short") or o["name"], _fmt(kw, 1) if kw is not None else "—",
+                                      _fmt(nk, 1) if nk is not None else "—", (label, color), sp], False))
+    newest = max([v[1] for v in cur.values() if v[1]], default=None)
+    at = newest.astimezone(tz).strftime("%H:%M:%S") if newest else "—"
+    rep = cfg["reports"]
+    h1, h2 = rep["night_hours"]
+    footer = ["«Сейчас» — средняя мощность за %s с, кВт; «обычно ночью» — медиана %02d:00–%02d:00 за %s суток, кВт."
+              % (rep.get("now_avg_s", 10), h1, h2, rep["typical_days"]),
+              "Тренд — последние 2 часа, шкала у каждой строки своя (от 0 до максимума за 2 часа)."]
+    png = charts.table_png("Сводка сейчас — %s" % cfg["site"].split(", ", 1)[-1],
+                           [("Данные на %s" % at, ["Объект", "сейчас", "обычно ночью", "оценка", "тренд 2 ч"], rows)],
+                           footer, [2.9, 1.15, 1.6, 1.6, 2.6])
+    tot = next((o for o in cfg["objects"] if o.get("total")), None)
+    cap = "Сводка сейчас, %s." % at
+    if tot and cur.get(tot["id"], (None,))[0] is not None:
+        cap += " Вся база: %s." % _fmt(cur[tot["id"]][0], 1, "кВт")
+    cap += (" Обратить внимание: %s." % ", ".join(flagged)) if flagged else ""
+    return png, cap
+
+
+def status_summary(conn, cfg):
+    """«Связь» таблицей: по каждому каналу счётчиков — последние данные, задержка, рост энергии отдачи за час."""
+    from . import charts
+    tz = ZoneInfo(cfg["timezone"])
+    seen = {r[0]: r[1] for r in _q(conn, "SELECT point, max(ts) FROM power_fast WHERE ts > now() - interval '1 day' GROUP BY point")}
+    full = {r[0]: r[1] for r in _q(conn, "SELECT point, max(ts) FROM readings GROUP BY point")}
+    exp = export_growth(conn, 60)
+    now = dt.datetime.now(dt.timezone.utc)
+    lim = cfg["alerts"]["offline_min"]
+    exp_lim = cfg["alerts"]["export_kwh_per_hour"]
+    rows, bad = [], []
+    for p in cfg["points"]:
+        t = seen.get(p["id"]) or full.get(p["id"])
+        e = exp.get(p["id"], 0) or 0
+        if t is None:
+            state, lag = ("нет данных", "#888888"), "—"
+        else:
+            sec = (now - t).total_seconds()
+            lag = "%d с" % sec if sec < 120 else ("%d мин" % (sec // 60) if sec < 7200 else "%d ч" % (sec // 3600))
+            if sec > lim * 60:
+                state = ("нет связи", "#c62828")
+            elif e > exp_lim:
+                state = ("проверить ТТ", "#e65100")
+            else:
+                state = ("норма", "#2e7d32")
+        if state[0] != "норма":
+            bad.append("%s — %s" % (p["name"], state[0]))
+        lt = t.astimezone(tz) if t else None
+        when = "—" if lt is None else lt.strftime("%H:%M:%S" if lt.date() == dt.datetime.now(tz).date() else "%d.%m %H:%M")
+        rows.append((None, [p.get("short") or p["name"], when, lag, _fmt(e, 2), state], False))
+    footer = ["«Нет связи» — данных от канала нет дольше %d мин." % lim,
+              "«Проверить ТТ» — энергия отдачи выросла за час больше чем на %s;" % _fmt(exp_lim, 2, "кВт·ч"),
+              "у потребителя её быть не должно, похоже на перевёрнутый трансформатор тока."]
+    png = charts.table_png("Связь со счётчиками — %s" % cfg["site"].split(", ", 1)[-1],
+                           [("На %s" % dt.datetime.now(tz).strftime("%d.%m.%Y %H:%M:%S"),
+                             ["Канал счётчика", "данные", "задержка", "отдача/ч, кВт·ч", "состояние"], rows)],
+                           footer, [4.0, 1.4, 1.2, 1.9, 1.8])
+    cap = "Связь со счётчиками: " + ("; ".join(bad) + "." if bad else "все каналы в норме.")
     return png, cap
 
 

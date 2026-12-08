@@ -63,10 +63,36 @@ def _finish(fig, ax, cfg, minutes, title, t_first=None):
     return buf.getvalue()
 
 
+def _cell_graphic(ax, c, x0, x1, y):
+    """Полоса долей или мини-график внутри ячейки таблицы: x0..x1 по ширине, строка y..y+1."""
+    if "bar" in c:
+        ax.add_patch(plt.Rectangle((x0, y + 0.28), x1 - x0, 0.44, color="#e6e8ec", lw=0))
+        x = x0
+        for frac, color in c["bar"]:
+            w = max(0.0, min(1.0, frac or 0)) * (x1 - x0)
+            if w > 0:
+                ax.add_patch(plt.Rectangle((x, y + 0.28), w, 0.44, color=color, lw=0))
+            x += w
+        return
+    vals = c.get("spark") or []
+    pts = [(k, v) for k, v in enumerate(vals) if v is not None]
+    if len(pts) < 2:
+        return
+    top = max(v for _, v in pts)
+    top = top if top > 0 else 1.0
+    n = max(len(vals) - 1, 1)
+    xs_ = [x0 + k / n * (x1 - x0) for k, _ in pts]
+    ys_ = [y + 0.85 - v / top * 0.7 for _, v in pts]  # ось y таблицы направлена вниз
+    color = c.get("color") or "#1f6fd1"
+    ax.fill_between(xs_, ys_, [y + 0.85] * len(ys_), color=color, alpha=0.18, lw=0)
+    ax.plot(xs_, ys_, color=color, lw=1.4)
+
+
 def table_png(title, blocks, footer, widths):
     """Таблица-картинка для Telegram (на телефоне текстовая таблица переносится и разваливается).
-    blocks: [(подзаголовок, [заголовки столбцов], [(цвет|None, [ячейки], жирная?)])]; ячейка — строка или
-    (строка, цвет текста). Первый столбец — слева,
+    blocks: [(подзаголовок, [заголовки столбцов], [(цвет|None, [ячейки], жирная?)])]; ячейка — строка,
+    (строка, цвет текста), {"bar": [(доля 0..1, цвет), ...]} — полоса долей на ширину ячейки, или
+    {"spark": [значения], "color": цвет} — мини-график (шкала своя в каждой строке). Первый столбец — слева,
     остальные — по правому краю. widths — относительные ширины столбцов."""
     n = sum(len(rows) + 2 for _, _, rows in blocks) + 1.2
     W = sum(widths)
@@ -94,6 +120,9 @@ def table_png(title, blocks, footer, widths):
             if color:
                 ax.add_patch(plt.Rectangle((0.06, y + 0.3), 0.17, 0.4, color=color, lw=0))
             for i, c in enumerate(cells):
+                if isinstance(c, dict):  # графический элемент ячейки: полоса долей или мини-график
+                    _cell_graphic(ax, c, (0.33 if i == 0 else xs[i - 1] + 0.12), xs[i] - 0.08, y)
+                    continue
                 c, fg = c if isinstance(c, tuple) else (c, "black")  # (текст, цвет) — цветная ячейка
                 ax.text(0.33 if i == 0 else xs[i] - 0.08, y + 0.5, c, fontsize=11, va="center", color=fg,
                         ha="left" if i == 0 else "right",

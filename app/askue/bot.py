@@ -151,9 +151,9 @@ class Bot:
         """Утренняя сводка таблицей-картинкой; если картинка не получилась — прежним текстом."""
         self.table(to or self.admins, lambda: report.morning_summary(c, cfg), lambda: report.morning_report(c, cfg))
 
-    def evening(self, c, cfg, to):
-        """Вечерний отчёт таблицей-картинкой; если картинка не получилась — прежним текстом."""
-        self.table(to, lambda: report.evening_summary(c, cfg), lambda: report.evening_report(c, cfg))
+    def evening(self, c, cfg, to, full=True):
+        """Вечерний отчёт таблицей-картинкой (full=False — для охраны, без расхода и рублей); при ошибке — текстом."""
+        self.table(to, lambda: report.evening_summary(c, cfg, full=full), lambda: report.evening_report(c, cfg, full=full))
 
     def table(self, to, make_png, make_text):
         try:
@@ -243,12 +243,11 @@ class Bot:
                 view = d.handle(c, chat_id, "S", admin)
             elif text in ("/report", "отчёт", "отчет"):
                 view = None
-                if admin:
-                    try:
-                        png, cap = report.evening_summary(c, self.cfg, title="Отчёт по запросу")
-                        view = View("photo", cap, png, kb=home_kb())
-                    except Exception as e:  # noqa: BLE001
-                        log.error("отчёт по запросу картинкой: %s", e)
+                try:
+                    png, cap = report.evening_summary(c, self.cfg, title="Отчёт по запросу", full=admin)
+                    view = View("photo", cap, png, kb=home_kb())
+                except Exception as e:  # noqa: BLE001
+                    log.error("отчёт по запросу картинкой: %s", e)
                 if view is None:
                     view = View("text", report.evening_report(c, self.cfg, title="Отчёт по запросу", full=admin),
                                 kb=home_kb())
@@ -301,7 +300,7 @@ class Bot:
             full_to = list(dict.fromkeys(self.admins + [s for s in subscribers(c) if s not in self.guards]))
             self.evening(c, cfg, full_to)
             if self.guards:
-                self.broadcast(report.evening_report(c, cfg, full=False), self.guards, home_kb())
+                self.evening(c, cfg, self.guards, full=False)
             _state_set(c, "evening_sent", today)
         if now.time() >= morning and _state_get(c, "morning_sent") != today:
             self.morning(c, cfg)
