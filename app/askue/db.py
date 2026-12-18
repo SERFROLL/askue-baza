@@ -52,6 +52,7 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS parent text;
 CREATE TABLE IF NOT EXISTS object_terms (
     object_id text NOT NULL, period int NOT NULL, point text NOT NULL, sign smallint NOT NULL,
     valid_from timestamptz, valid_to timestamptz, n_period int NOT NULL,
+    signed boolean NOT NULL DEFAULT false,   -- небаланс: сумма может быть меньше нуля, не обрезать
     PRIMARY KEY (object_id, period, point)
 );
 CREATE TABLE IF NOT EXISTS subscribers (
@@ -67,13 +68,13 @@ CREATE TABLE IF NOT EXISTS poll_errors (
 # {tz} подставляется из config.yaml (проверено регулярным выражением при загрузке)
 VIEWS = """
 CREATE OR REPLACE VIEW object_power_fast AS
-SELECT f.ts, t.object_id, GREATEST(sum(t.sign * f.p), 0) AS p
+SELECT f.ts, t.object_id, CASE WHEN bool_or(t.signed) THEN sum(t.sign * f.p) ELSE GREATEST(sum(t.sign * f.p), 0) END AS p
 FROM power_fast f JOIN object_terms t ON t.point = f.point
  AND (t.valid_from IS NULL OR f.ts >= t.valid_from) AND (t.valid_to IS NULL OR f.ts < t.valid_to)
 GROUP BY f.ts, t.object_id HAVING count(*) = max(t.n_period);
 
 CREATE OR REPLACE VIEW object_power_1m AS
-SELECT m.ts, t.object_id, GREATEST(sum(t.sign * m.p_avg), 0) AS p
+SELECT m.ts, t.object_id, CASE WHEN bool_or(t.signed) THEN sum(t.sign * m.p_avg) ELSE GREATEST(sum(t.sign * m.p_avg), 0) END AS p
 FROM power_1m m JOIN object_terms t ON t.point = m.point
  AND (t.valid_from IS NULL OR m.ts >= t.valid_from) AND (t.valid_to IS NULL OR m.ts < t.valid_to)
 GROUP BY m.ts, t.object_id HAVING count(*) = max(t.n_period);
@@ -86,13 +87,14 @@ FROM readings GROUP BY 1, 2;
 
 -- энергия объекта за сутки: по каждому периоду состава отдельно (показания внутри периода), затем сумма
 CREATE OR REPLACE VIEW object_energy_day AS
-SELECT day, object_id, GREATEST(sum(kwh), 0) AS kwh, min(t_first) AS t_first FROM (
-  SELECT day, object_id, period, sum(sign * kwh) AS kwh, min(t_first) AS t_first FROM (
-    SELECT (r.ts AT TIME ZONE '{tz}')::date AS day, t.object_id, t.period, t.point, t.sign, t.n_period,
+SELECT day, object_id, CASE WHEN bool_or(signed) THEN sum(kwh) ELSE GREATEST(sum(kwh), 0) END AS kwh,
+       min(t_first) AS t_first FROM (
+  SELECT day, object_id, period, bool_or(signed) AS signed, sum(sign * kwh) AS kwh, min(t_first) AS t_first FROM (
+    SELECT (r.ts AT TIME ZONE '{tz}')::date AS day, t.object_id, t.period, t.point, t.sign, t.n_period, t.signed,
            max(r.e_import) - min(r.e_import) AS kwh, min(r.ts) AS t_first
     FROM readings r JOIN object_terms t ON t.point = r.point
      AND (t.valid_from IS NULL OR r.ts >= t.valid_from) AND (t.valid_to IS NULL OR r.ts < t.valid_to)
-    GROUP BY 1, 2, 3, 4, 5, 6) a
+    GROUP BY 1, 2, 3, 4, 5, 6, 7) a
   GROUP BY day, object_id, period HAVING count(*) = max(n_period)) b
 GROUP BY day, object_id;
 
@@ -139,8 +141,9 @@ def init(conn, cfg):
                             (o["id"], o["name"], n, o.get("night_max_kw"), bool(o.get("total")), len(terms), o.get("parent")))
                 for k, (vf, vt, pterms) in enumerate(periods(o, cfg["timezone"])):
                     for pid, sign in pterms:
-                        cur.execute("INSERT INTO object_terms (object_id, period, point, sign, valid_from, valid_to, n_period) "
-                                    "VALUES (%s, %s, %s, %s, %s, %s, %s)", (o["id"], k, pid, sign, vf, vt, len(pterms)))
+                        cur.execute("INSERT INTO object_terms (object_id, period, point, sign, valid_from, valid_to, n_period, signed) "
+                                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                                    (o["id"], k, pid, sign, vf, vt, len(pterms), bool(o.get("balance"))))
     # минуты до запуска быстрого опроса: минутная запись = мгновенный снимок из readings
     conn.execute("""
         INSERT INTO power_1m (ts, point, p_avg, p_min, p_max, n)

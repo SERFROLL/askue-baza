@@ -225,7 +225,9 @@ def chart_energy(cfg, objs, buckets, series, step_min, mode, title):
             bottom = [a + b for a, b in zip(bottom, vals)]
         for n, o in shown:
             if o.get("total") and len(shown) > 1:
-                ax.step(buckets + [ends[-1]], bars[o["id"]] + [bars[o["id"]][-1]], where="post", color="#111111", lw=1.4,
+                ax.step(buckets + [ends[-1]], bars[o["id"]] + [bars[o["id"]][-1]], where="post",
+                        color="#111111" if o["id"] == "total" else (o.get("color") or "#111111"),
+                        ls="-" if o["id"] == "total" else "--", lw=1.4,
                         label="%s  %s кВт·ч" % (o["name"], _kw(sum(bars[o["id"]]))))
         ax.set_ylabel("кВт·ч за %s" % ("час" if step_min == 60 else "сутки" if step_min == 1440 else "%d мин" % step_min))
     if buckets:

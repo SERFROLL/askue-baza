@@ -16,6 +16,11 @@ def _q(conn, sql, params=()):
         return cur.fetchall()
 
 
+def _signed(conn):
+    """Объекты-небалансы: их мощность и энергия могут быть отрицательными (не обрезаются нулём)."""
+    return {r[0] for r in _q(conn, "SELECT DISTINCT object_id FROM object_terms WHERE signed")}
+
+
 def terms_of(objs):
     return {o["id"]: parse_terms(o) for o in objs}
 
@@ -31,10 +36,12 @@ def power_now(conn, cfg, objs, sec=10):
         WHERE ts > now() - interval '60 seconds' GROUP BY object_id""")}
     last = _q(conn, "SELECT max(ts) FROM power_fast")[0][0]
     out = {}
+    bal = {o["id"] for o in objs if o.get("balance")}
     for oid, terms in terms_of(objs).items():
         if all(pid in pts for pid, _ in terms):
             vals = [sum(s * (pts[pid][k] or 0) for pid, s in terms) for k in range(4)]
-            vals[0] = max(0.0, vals[0])
+            if oid not in bal:
+                vals[0] = max(0.0, vals[0])
             out[oid] = {"p": vals[0], "ph": vals[1:], "min": mm.get(oid, (None, None))[0], "max": mm.get(oid, (None, None))[1]}
     return out, last
 
@@ -143,6 +150,7 @@ def _first_last(conn, pid, a, b, cache):
 def object_kwh(conn, oids, start, end=None):
     """{объект: кВт·ч или None (нет показаний)} за [start, end) с учётом смены состава объектов во времени:
     каждый период состава считается по своим точкам, результаты складываются."""
+    sg = _signed(conn)
     per = object_periods(conn, oids)
     cache, out = {}, {}
     for oid in oids:
@@ -162,7 +170,7 @@ def object_kwh(conn, oids, start, end=None):
                 total += s * (fl[1] - fl[0])
             if not ok:
                 break
-        out[oid] = max(0.0, total) if ok else None
+        out[oid] = (total if oid in sg else max(0.0, total)) if ok else None
     return out
 
 
@@ -186,6 +194,7 @@ def energy_series(conn, cfg, objs, start, end, step):
     """Нарастающий итог по объектам: (времена начал интервалов, {объект: [кВт·ч от начала периода]}).
     step — интервал PostgreSQL ('10 minutes', '1 hour', '1 day'); интервалы выровнены по местной полуночи.
     Учитывается смена состава объектов во времени (history в config.yaml)."""
+    sg = _signed(conn)
     oids = [o["id"] for o in objs]
     per = object_periods(conn, oids)
     pids = sorted({pid for ps in per.values() for _, _, t in ps for pid, _ in t})
@@ -238,6 +247,6 @@ def energy_series(conn, cfg, objs, start, end, step):
                     else:
                         x = cum[pid][b] if cum[pid][b] is not None else e0[pid]
                     v += s * (max(x, e0[pid]) - e0[pid])
-            vals.append(max(0.0, v))
+            vals.append(v if oid in sg else max(0.0, v))
         series[oid] = vals
     return buckets, series

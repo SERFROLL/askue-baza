@@ -65,7 +65,8 @@ def split(conn, cfg, start, end):
     energy, hours, t0, t1 = {}, {}, None, None
     for kind, oid, cls, v, a, b in rows:
         if kind == "e":
-            energy.setdefault(oid, {"work": 0.0, "off": 0.0})[cls] = max(float(v or 0), 0.0)
+            bal = any(o["id"] == oid and o.get("balance") for o in cfg["objects"])
+            energy.setdefault(oid, {"work": 0.0, "off": 0.0})[cls] = float(v or 0) if bal else max(float(v or 0), 0.0)
             t0 = a if t0 is None or a < t0 else t0
             t1 = b if t1 is None or b > t1 else t1
         else:  # часы с данными: по самой полной точке
