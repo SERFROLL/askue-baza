@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from . import config as config_mod
-from . import db, report
+from . import db, query, report
 from .dialog import Dialog, View, home_kb, info_text, subscribers
 
 log = logging.getLogger("bot")
@@ -331,6 +331,22 @@ class Bot:
             if kwh > al["export_kwh_per_hour"] and _state_get(c, key) != now.date().isoformat():
                 self.broadcast("🟠 «%s»: за час выросла энергия отдачи на %.2f кВт·ч. Похоже на ошибку подключения ТТ."
                                % (names.get(pid, pid), kwh), self.admins)
+                _state_set(c, key, now.date().isoformat())
+        # 2б) небаланс «вводы − потребители» за последний час — потребление мимо счётчиков или неисправность учёта;
+        #     админам, не чаще раза в сутки; проверка раз в 5 минут
+        lim = al.get("imbalance")
+        if lim and time.time() - getattr(self, "_imb_checked", 0) > 300:
+            self._imb_checked = time.time()
+            utc = dt.datetime.now(dt.timezone.utc)
+            e = query.object_kwh(c, ["total", "nebalans"], utc - dt.timedelta(hours=1), utc)
+            tot, nb = e.get("total"), e.get("nebalans")
+            key = "imbalance"
+            if tot and nb is not None and abs(nb) > lim["min_kw"] and abs(nb) / tot * 100 > lim["pct"] \
+                    and _state_get(c, key) != now.date().isoformat():
+                why = ("потребление мимо счётчиков, потери или неисправность учёта" if nb > 0 else
+                       "счётчики потребителей насчитали больше, чем прошло через вводы: неисправность учёта")
+                self.broadcast("🟠 Небаланс базы за последний час: %+.1f кВт·ч (%.1f %% от ввода %.1f кВт·ч). "
+                               "Возможная причина: %s." % (nb, nb / tot * 100, tot, why), self.admins)
                 _state_set(c, key, now.date().isoformat())
         # 3) объект выше ночного порога — всем, только в окне наблюдения
         if not _in_window(now, al["window"]):
