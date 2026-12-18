@@ -35,6 +35,16 @@ def _retry(fn, link, *args):
         return fn(link, *args)
 
 
+def _invert_full(r):
+    """Точка с invert: true — ТТ стоят против направления потока (так смонтировано и оставлено намеренно):
+    знак мощности и cos φ меняется, приём и отдача меняются местами."""
+    for k in ("p_total", "p1", "p2", "p3", "pf"):
+        if r.get(k) is not None:
+            r[k] = -r[k]
+    r["e_import"], r["e_export"] = r.get("e_export"), r.get("e_import")
+    return r
+
+
 def read_full(link, points):
     results, errors, volts = {}, {}, {}
     for p in points:
@@ -43,6 +53,8 @@ def read_full(link, points):
                 volts[p["unit"]] = _retry(read_voltages, link, p["unit"])
             r = _retry(read_channel, link, p["unit"], p["channel"])
             r["u1"], r["u2"], r["u3"] = volts[p["unit"]]
+            if p.get("invert"):
+                r = _invert_full(r)
             results[p["id"]] = r
         except (OSError, ModbusError) as e:
             errors[p["id"]] = "%s: %s" % (type(e).__name__, e)
@@ -61,6 +73,8 @@ def gateway_worker(name, link, points, fast, q, stop):
         for p in points:
             try:
                 pw = _retry(read_power, link, p["unit"], p["channel"])
+                if p.get("invert"):
+                    pw = [-x for x in pw]
                 rows.append((ts, p["id"], pw[0], pw[1], pw[2], pw[3]))
             except (OSError, ModbusError) as e:
                 errors[p["id"]] = "%s: %s" % (type(e).__name__, e)
