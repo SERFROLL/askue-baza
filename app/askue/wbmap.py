@@ -15,6 +15,14 @@ REG_E_IMP = 0x1A00    # энергия приём: u64; ×1e-5 кВт·ч
 REG_E_EXP = 0x1A10    # энергия отдача: u64; ×1e-5 кВт·ч
 
 
+def _energy(words):
+    """Счётчик энергии, кВт·ч. 0xFFFE/0xFFFF во всех словах — «значения нет» (например, не подано напряжение
+    на новый счётчик, 18.12.2026): пишем пусто, а не 1,8·10^14 кВт·ч."""
+    if all(w >= 0xFFFE for w in words):
+        return None
+    return u64(words) * 1e-05
+
+
 def read_voltages(link, unit):
     w = link.read_input(unit, REG_U, 6)
     return [w[0] * 0.01, w[2] * 0.01, w[4] * 0.01]
@@ -39,5 +47,5 @@ def read_channel(link, unit, channel):
         "i1": wi[0] * 0.016, "i2": wi[2] * 0.016, "i3": wi[4] * 0.016,
         "p_total": p[0], "p1": p[1], "p2": p[2], "p3": p[3],
         "pf": pf[0],
-        "e_import": u64(wei) * 1e-05, "e_export": u64(wee) * 1e-05,
+        "e_import": _energy(wei), "e_export": _energy(wee),
     }

@@ -37,6 +37,11 @@ def periods(obj, tzname):
     return out
 
 
+def active_points(cfg):
+    """Точки, которые сейчас опрашиваются (без retired — выведенных из работы, их данные остаются для истории)."""
+    return [p for p in cfg["points"] if not p.get("retired")]
+
+
 def load(path=None):
     with open(path or CONFIG_PATH, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)

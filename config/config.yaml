@@ -24,7 +24,17 @@ points:
   - {id: "M1.2", name: "M1 к.2 — Офис",                 gateway: GW1, unit: 11, channel: 2}
   - {id: "M1.3", name: "M1 к.3 — К11",                  gateway: GW1, unit: 11, channel: 3}
   - {id: "M1.4", name: "M1 к.4 — линия на ВРУ С2 + С3", short: "M1 к.4 — ВРУ С2+С3", gateway: GW1, unit: 11, channel: 4}
-  - {id: "M2",   name: "M2 — Сторожка + компрессор", short: "M2 — Сторожка+компр.", gateway: GW1, unit: 12, channel: 1}
+  # 18.12.2026: одноканальный WB-MAP3E (адрес 12) заменён на 4-канальный WB-MAP12 (прошивка 2.8.1, с/н 4278207290),
+  #   адрес оставлен 12. Старая точка M2 выведена (данные до 13:29 сохраняются, её больше не опрашиваем).
+  #   Канал 4 нового счётчика — бывшая M2 «Сторожка + компрессор»: в нём те же ТТ КСТ-6 (витки 2003/2001/2002,
+  #   углы 1461/1556/1652) и та же картина токов. Каналы 1 и 2 — ТТ ≈5000 витков, канал 3 — ТТ не настроены;
+  #   что на каналах 1–3 — уточнить у С. В. Фролкова. На 18.12 16:40 на счётчик не подано напряжение (U ≈ 0,4 В):
+  #   токи есть, а мощности и энергии нет.
+  - {id: "M2",   name: "M2 (до 18.12.2026) — Сторожка + компрессор", short: "M2 старый", gateway: GW1, unit: 12, channel: 1, retired: "2026-12-18 13:30"}
+  - {id: "M2.1", name: "M2 к.1 — не назначен",         short: "M2 к.1", gateway: GW1, unit: 12, channel: 1}
+  - {id: "M2.2", name: "M2 к.2 — не назначен",         short: "M2 к.2", gateway: GW1, unit: 12, channel: 2}
+  - {id: "M2.3", name: "M2 к.3 — не назначен",         short: "M2 к.3", gateway: GW1, unit: 12, channel: 3}
+  - {id: "M2.4", name: "M2 к.4 — Сторожка + компрессор", short: "M2 к.4 — Сторожка", gateway: GW1, unit: 12, channel: 4}
   - {id: "M3",   name: "M3 — 3 ангар (линии 3 и 3.1)", short: "M3 — 3 ангар", gateway: GW2, unit: 21, channel: 1}
   - {id: "M4",   name: "M4 — Сервис 777",        gateway: GW2, unit: 22, channel: 1}
 
@@ -56,8 +66,10 @@ objects:
      history: [{until: "2026-11-25 12:05", terms: ["+M3", "+M4"]}]}
   - {id: servis777, name: "Сервис 777", color: "#17becf", terms: ["+M4"],               night_max_kw: null,
      history: [{until: "2026-11-25 12:05", terms: []}]}
-  - {id: storozhka, name: "Сторожка + компрессор", short: "Сторожка+компр.", color: "#a86a32", terms: ["+M2"],                 night_max_kw: null}
-  - {id: total,     name: "Вся база", color: "#555555", terms: ["+M1.1", "+M1.2", "+M1.3", "+M1.4", "+M2"], total: true}
+  - {id: storozhka, name: "Сторожка + компрессор", short: "Сторожка+компр.", color: "#a86a32", terms: ["+M2.4"],               night_max_kw: null,
+     history: [{until: "2026-12-18 13:30", terms: ["+M2"]}]}
+  - {id: total,     name: "Вся база", color: "#555555", terms: ["+M1.1", "+M1.2", "+M1.3", "+M1.4", "+M2.4"], total: true,
+     history: [{until: "2026-12-18 13:30", terms: ["+M1.1", "+M1.2", "+M1.3", "+M1.4", "+M2"]}]}
 
 reports:
   tariff_rub_per_kwh: 8.5  # тариф, ₽ за кВт·ч (С. В. Фролков, 27.11.2026): в отчётах рядом с кВт·ч пишутся рубли; null — не писать

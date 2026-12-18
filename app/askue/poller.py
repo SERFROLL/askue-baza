@@ -85,11 +85,11 @@ def dry_run(cfg):
     links = make_links(cfg)
     ts = dt.datetime.now(UTC).replace(microsecond=0)
     for gw, link in links.items():
-        pts = [p for p in cfg["points"] if p["gateway"] == gw]
+        pts = [p for p in config_mod.active_points(cfg) if p["gateway"] == gw]
         t0 = time.time()
         results, errors = read_full(link, pts)
         for pid, r in results.items():
-            print("%s %-6s P=%7.3f кВт  I=%5.1f/%5.1f/%5.1f А  cos=%.2f  E+=%.2f E-=%.2f кВт·ч" % (
+            print("%s %-6s P=%7.3f кВт  I=%5.1f/%5.1f/%5.1f А  cos=%.2f  E+=%s E-=%s кВт·ч" % (
                 ts.isoformat(), pid, r["p_total"], r["i1"], r["i2"], r["i3"], r["pf"], r["e_import"], r["e_export"]))
         for pid, e in errors.items():
             print("%s %-6s ОШИБКА %s" % (ts.isoformat(), pid, e))
@@ -115,7 +115,7 @@ def main():
     q = queue.Queue(maxsize=10000)
     stop = threading.Event()
     for gw, link in make_links(cfg).items():
-        pts = [p for p in cfg["points"] if p["gateway"] == gw]
+        pts = [p for p in config_mod.active_points(cfg) if p["gateway"] == gw]
         threading.Thread(target=gateway_worker, args=(gw, link, pts, fast, q, stop),
                          name="gw-" + gw, daemon=True).start()
     log.info("опрос запущен: мощность каждые %.0f с, полный набор раз в минуту", fast)

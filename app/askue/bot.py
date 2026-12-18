@@ -311,7 +311,7 @@ class Bot:
         cfg, c, al = self.cfg, self.conn, self.cfg["alerts"]
         if not al.get("enabled"):
             return
-        names = {p["id"]: p["name"] for p in cfg["points"]}
+        names = {p["id"]: p["name"] for p in cfg["points"] if not p.get("retired")}
         # 1) нет связи — админам, в любое время, при смене состояния
         seen = report.last_seen(c)
         utcnow = dt.datetime.now(dt.timezone.utc)

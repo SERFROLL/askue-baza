@@ -445,6 +445,8 @@ def status_summary(conn, cfg):
     exp_lim = cfg["alerts"]["export_kwh_per_hour"]
     rows, bad = [], []
     for p in cfg["points"]:
+        if p.get("retired"):
+            continue
         t = seen.get(p["id"]) or full.get(p["id"])
         e = exp.get(p["id"], 0) or 0
         if t is None:
@@ -569,6 +571,8 @@ def status_report(conn, cfg):
     lim = cfg["alerts"]["offline_min"]
     lines = ["<b>Связь со счётчиками</b>"]
     for p in cfg["points"]:
+        if p.get("retired"):
+            continue
         t = seen.get(p["id"]) or full.get(p["id"])
         if t is None:
             lines.append("⚪ %s: данных нет" % p["name"])
