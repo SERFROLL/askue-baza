@@ -4,7 +4,7 @@
 кроме напряжений — они общие для всех каналов счётчика.
 Множители проверены 20.11.2026: сумма P по фазам совпадает с P total.
 """
-from .modbus import s16, s32, u64
+from .modbus import ModbusError, s16, s32, u64
 
 CH_STEP = 0x1000
 REG_U = 0x1410        # U L1..L3: регистры 0x1410, 0x1412, 0x1414; ×0.01 В
@@ -16,6 +16,8 @@ REG_E_EXP = 0x1A10    # энергия отдача: u64; ×1e-5 кВт·ч
 # Старая прошивка (WB-MAP12 2.8.1 на адресе 12, с 18.12.2026) в 0x1A00/0x1A10 отдаёт 0xFFFE («нет»), а энергию
 # держит в 0x1200 (приём) и 0x1210 (отдача): u64, младшее слово первым, тот же множитель. Проверено 18.12.2026 на M1
 # (прошивка 2.15): 0x1200 и 0x1A00 дают одно и то же значение.
+# С 27.12.2026 23:42 тот же счётчик на 0x1A00/0x1A10 отвечает ошибкой 2 («нет такого адреса»), а не 0xFFFE:
+# минутные записи M2.* не писались до 29.12. Оба случая обрабатываются одинаково.
 REG_E_IMP_OLD = 0x1200
 REG_E_EXP_OLD = 0x1210
 
@@ -44,9 +46,14 @@ def read_channel(link, unit, channel):
     wi = link.read_input(unit, REG_I + off, 6)
     wp = link.read_input(unit, REG_P + off, 8)
     wpf = link.read_input(unit, REG_PF + off, 4)
-    wei = link.read_input(unit, REG_E_IMP + off, 4)
-    wee = link.read_input(unit, REG_E_EXP + off, 4)
-    if all(w >= 0xFFFE for w in wei + wee):   # старая прошивка: энергия в 0x1200/0x1210, слова в обратном порядке
+    try:
+        wei = link.read_input(unit, REG_E_IMP + off, 4)
+        wee = link.read_input(unit, REG_E_EXP + off, 4)
+    except ModbusError as e:
+        if e.code != 2:
+            raise
+        wei = wee = None
+    if wei is None or all(w >= 0xFFFE for w in wei + wee):   # старая прошивка: энергия в 0x1200/0x1210, слова в обратном порядке
         wei = link.read_input(unit, REG_E_IMP_OLD + off, 4)[::-1]
         wee = link.read_input(unit, REG_E_EXP_OLD + off, 4)[::-1]
     p = [s32(wp[k], wp[k + 1]) * 5.12e-06 for k in (0, 2, 4, 6)]

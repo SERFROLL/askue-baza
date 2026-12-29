@@ -14,7 +14,7 @@ def crc16(data: bytes) -> int:
 
 
 class ModbusError(Exception):
-    pass
+    code = None   # код исключения из ответа устройства (2 — «нет такого адреса регистра»)
 
 
 class Link:
@@ -91,7 +91,9 @@ class Link:
         if crc16(frame[:-2]) != struct.unpack("<H", frame[-2:])[0]:
             raise ModbusError("ошибка контрольной суммы")
         if frame[1] == (func | 0x80):
-            raise ModbusError("код ошибки Modbus %d" % frame[2])
+            err = ModbusError("код ошибки Modbus %d" % frame[2])
+            err.code = frame[2]
+            raise err
         data = frame[3:-2]
         return list(struct.unpack(">%dH" % (len(data) // 2), data))
 
