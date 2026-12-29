@@ -57,7 +57,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT o.name AS \"Объект\", avg(f.p) AS \"кВт\"\nFROM object_power_fast f JOIN objects o ON o.id = f.object_id\nWHERE f.ts > now() - interval '10 seconds'\nGROUP BY o.name, o.sort ORDER BY o.sort"
+          "rawSql": "SELECT o.name AS \"Объект\", avg(f.p) AS \"кВт\"\nFROM object_power_fast f JOIN objects o ON o.id = f.object_id AND o.site = 'k28'\nWHERE f.ts > now() - interval '10 seconds'\nGROUP BY o.name, o.sort ORDER BY o.sort"
         }
       ]
     },
@@ -232,7 +232,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT $__timeGroupAlias(m.ts, $__interval), o.name AS metric, avg(m.p) AS value\nFROM object_power_1m m JOIN objects o ON o.id = m.object_id\nWHERE $__timeFilter(m.ts) AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nGROUP BY 1, o.name, o.sort ORDER BY 1, o.sort"
+          "rawSql": "SELECT $__timeGroupAlias(m.ts, $__interval), o.name AS metric, avg(m.p) AS value\nFROM object_power_1m m JOIN objects o ON o.id = m.object_id AND o.site = 'k28'\nWHERE $__timeFilter(m.ts) AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nGROUP BY 1, o.name, o.sort ORDER BY 1, o.sort"
         }
       ]
     },
@@ -405,7 +405,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT f.ts AS time, o.name AS metric, f.p AS value\nFROM object_power_fast f JOIN objects o ON o.id = f.object_id\nWHERE $__timeFilter(f.ts) AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY 1"
+          "rawSql": "SELECT f.ts AS time, o.name AS metric, f.p AS value\nFROM object_power_fast f JOIN objects o ON o.id = f.object_id AND o.site = 'k28'\nWHERE $__timeFilter(f.ts) AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY 1"
         }
       ]
     },
@@ -448,7 +448,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH t AS (\n  SELECT o.name, o.sort, t.point, t.sign,\n   GREATEST(COALESCE(t.valid_from, '-infinity'), $__timeFrom()::timestamptz) AS a,\n   LEAST(COALESCE(t.valid_to, 'infinity'), $__timeTo()::timestamptz) AS b\n  FROM objects o JOIN object_terms t ON t.object_id = o.id),\nd AS (\n  SELECT t.*,\n   (SELECT e_import FROM readings r WHERE r.point = t.point AND r.ts >= t.a AND r.ts < t.b ORDER BY ts DESC LIMIT 1)\n - (SELECT e_import FROM readings r WHERE r.point = t.point AND r.ts >= t.a AND r.ts < t.b ORDER BY ts LIMIT 1) AS dd\n  FROM t WHERE t.a < t.b)\n-- состав объекта по периодам (history в config.yaml): каждый период считается по своим точкам\nSELECT name AS \"Объект\", GREATEST(sum(sign * dd), 0) AS \"кВт·ч\"\nFROM d GROUP BY name, sort ORDER BY sort"
+          "rawSql": "WITH t AS (\n  SELECT o.name, o.sort, t.point, t.sign,\n   GREATEST(COALESCE(t.valid_from, '-infinity'), $__timeFrom()::timestamptz) AS a,\n   LEAST(COALESCE(t.valid_to, 'infinity'), $__timeTo()::timestamptz) AS b\n  FROM objects o JOIN object_terms t ON t.object_id = o.id WHERE o.site = 'k28'),\nd AS (\n  SELECT t.*,\n   (SELECT e_import FROM readings r WHERE r.point = t.point AND r.ts >= t.a AND r.ts < t.b ORDER BY ts DESC LIMIT 1)\n - (SELECT e_import FROM readings r WHERE r.point = t.point AND r.ts >= t.a AND r.ts < t.b ORDER BY ts LIMIT 1) AS dd\n  FROM t WHERE t.a < t.b)\n-- состав объекта по периодам (history в config.yaml): каждый период считается по своим точкам\nSELECT name AS \"Объект\", GREATEST(sum(sign * dd), 0) AS \"кВт·ч\"\nFROM d GROUP BY name, sort ORDER BY sort"
         }
       ]
     },
@@ -478,7 +478,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT p.name AS \"Канал счётчика\", a.ts AS \"Начало\", a.e AS \"Показание\", b.ts AS \"Конец\", b.e AS \"Показание \", b.e - a.e AS \"Разность\"\nFROM points p\nLEFT JOIN LATERAL (SELECT ts, e_import AS e FROM readings r WHERE r.point = p.id AND $__timeFilter(r.ts) ORDER BY ts LIMIT 1) a ON true\nLEFT JOIN LATERAL (SELECT ts, e_import AS e FROM readings r WHERE r.point = p.id AND $__timeFilter(r.ts) ORDER BY ts DESC LIMIT 1) b ON true\nORDER BY p.sort"
+          "rawSql": "SELECT p.name AS \"Канал счётчика\", a.ts AS \"Начало\", a.e AS \"Показание\", b.ts AS \"Конец\", b.e AS \"Показание \", b.e - a.e AS \"Разность\"\nFROM points p\nLEFT JOIN LATERAL (SELECT ts, e_import AS e FROM readings r WHERE r.point = p.id AND $__timeFilter(r.ts) ORDER BY ts LIMIT 1) a ON true\nLEFT JOIN LATERAL (SELECT ts, e_import AS e FROM readings r WHERE r.point = p.id AND $__timeFilter(r.ts) ORDER BY ts DESC LIMIT 1) b ON true\nWHERE p.site = 'k28'\nORDER BY p.sort"
         }
       ]
     },
@@ -643,7 +643,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT to_char(e.day, 'DD.MM.YYYY') AS \"День\", o.name, e.kwh\nFROM object_energy_day e JOIN objects o ON o.id = e.object_id\nWHERE e.day >= ($__timeFrom() AT TIME ZONE 'Asia/Krasnoyarsk')::date AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY e.day, o.sort"
+          "rawSql": "SELECT to_char(e.day, 'DD.MM.YYYY') AS \"День\", o.name, e.kwh\nFROM object_energy_day e JOIN objects o ON o.id = e.object_id AND o.site = 'k28'\nWHERE e.day >= ($__timeFrom() AT TIME ZONE 'Asia/Krasnoyarsk')::date AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY e.day, o.sort"
         }
       ],
       "transformations": [
@@ -818,7 +818,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT to_char(n.night, 'DD.MM.YYYY') AS \"Ночь на\", o.name, n.p_avg\nFROM object_night n JOIN objects o ON o.id = n.object_id\nWHERE n.night >= ($__timeFrom() AT TIME ZONE 'Asia/Krasnoyarsk')::date AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY n.night, o.sort"
+          "rawSql": "SELECT to_char(n.night, 'DD.MM.YYYY') AS \"Ночь на\", o.name, n.p_avg\nFROM object_night n JOIN objects o ON o.id = n.object_id AND o.site = 'k28'\nWHERE n.night >= ($__timeFrom() AT TIME ZONE 'Asia/Krasnoyarsk')::date AND NOT o.is_total AND NOT EXISTS (SELECT 1 FROM objects c WHERE c.parent = o.id)\nORDER BY n.night, o.sort"
         }
       ],
       "transformations": [

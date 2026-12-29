@@ -21,15 +21,15 @@ import requests
 
 from . import config as config_mod
 from . import db, query, report
-from .dialog import Dialog, View, home_kb, info_text, subscribers
+from .dialog import Router, View, home_kb, info_text, subscribers
 
 log = logging.getLogger("bot")
 
-HELP = ("<b>Как пользоваться</b>\nНажмите «🏠 Меню» или напишите /menu.\n"
+HELP = ("<b>Как пользоваться</b>\nНапишите /menu и выберите объект: Кардачинская 28 или 9 Мая.\n"
         "⚡ Мощность — выберите объект(ы) и период: сейчас, 15 мин, 3 ч, 12 ч, 24 ч.\n"
         "🔋 Энергия — объект(ы) и период; ответ числом, затем можно открыть график нарастающим итогом "
         "или по часам/дням. «Свой период» — напишите даты, например 01.11–15.11.\n"
-        "🌗 Рабочее / нерабочее время — энергия по базе и каждому объекту: будни 08:00–19:00 по производственному "
+        "🌗 Рабочее / нерабочее время — энергия всего и по каждому объекту: будни 08:00–19:00 по производственному "
         "календарю РФ и остальное время (19:00–08:00, выходные, праздники).\n"
         "🟢 Сводка сейчас — все объекты одним сообщением.\n\nКоманды: /menu, /power, /energy, /worktime, /now, /report, /status, /id")
 
@@ -131,7 +131,11 @@ class Bot:
         # открытый доступ: любой чат получает всё меню; рассылки — только в чаты из списков выше
         self.open = os.environ.get("TELEGRAM_OPEN_ACCESS", "").strip().lower() in ("1", "true", "yes", "да")
         self.conn = db.connect()
-        self.dialog = Dialog(cfg)
+        db.ensure_subscribers(self.conn)
+        self.dialog = Router(cfg)
+        # площадки: (ключ состояния рассылки, настройки площадки); у первой ключ без суффикса — как было раньше
+        self.sites = [("" if n == 0 else ":" + s["id"], config_mod.for_site(cfg, s["id"]))
+                      for n, s in enumerate(cfg["sites"])]
         self.alert_sent = {}
 
     def allowed(self, chat_id):
@@ -149,24 +153,26 @@ class Bot:
 
     def morning(self, c, cfg, to=None):
         """Утренняя сводка таблицей-картинкой; если картинка не получилась — прежним текстом."""
-        self.table(to or self.admins, lambda: report.morning_summary(c, cfg), lambda: report.morning_report(c, cfg))
+        self.table(to or self.admins, lambda: report.morning_summary(c, cfg), lambda: report.morning_report(c, cfg),
+                   home_kb(cfg["site_id"]))
 
     def evening(self, c, cfg, to, full=True):
         """Вечерний отчёт таблицей-картинкой (full=False — для охраны, без расхода и рублей); при ошибке — текстом."""
-        self.table(to, lambda: report.evening_summary(c, cfg, full=full), lambda: report.evening_report(c, cfg, full=full))
+        self.table(to, lambda: report.evening_summary(c, cfg, full=full), lambda: report.evening_report(c, cfg, full=full),
+                   home_kb(cfg["site_id"]))
 
-    def table(self, to, make_png, make_text):
+    def table(self, to, make_png, make_text, kb):
         try:
             png, cap = make_png()
         except Exception as e:  # noqa: BLE001
             log.error("отчёт картинкой: %s", e)
             png = None
         if not png:
-            self.broadcast(make_text(), to, home_kb())
+            self.broadcast(make_text(), to, kb)
             return
         for chat in to:
             try:
-                self.tg.photo(chat, png, cap, home_kb())
+                self.tg.photo(chat, png, cap, kb)
             except Exception as e:  # noqa: BLE001 — один недоступный чат не должен ронять бота
                 log.error("не удалось отправить в %s: %s", chat, e)
 
@@ -225,34 +231,25 @@ class Bot:
             return
         admin = self.is_admin(chat_id)
         d, c = self.dialog, self.conn
-        d.conn = c
-        view = d.custom_period(chat_id, raw) if admin else None
+        view = d.custom_period(c, chat_id, raw) if admin else None
         if view is None:
             if text == "/start":
                 self.pin_info(chat_id)
-                view = d.handle(c, chat_id, "m", admin)
+                view = d.handle(c, chat_id, "home", admin)
             elif text in ("/menu", "меню"):
-                view = d.handle(c, chat_id, "m", admin)
+                view = d.handle(c, chat_id, "home", admin)
             elif text in ("/power", "мощность"):
-                view = d.handle(c, chat_id, "P:0", admin)
+                view = d.ask("P:0", "⚡ Мощность")
             elif text in ("/energy", "энергия") and admin:
-                view = d.handle(c, chat_id, "E:0", admin)
+                view = d.ask("E:0", "🔋 Энергия")
             elif text in ("/worktime", "рабочее", "нерабочее") and admin:
-                view = d.handle(c, chat_id, "W", admin)
+                view = d.ask("W", "🌗 Рабочее / нерабочее время")
             elif text in ("/now", "сейчас"):
-                view = d.handle(c, chat_id, "S", admin)
+                view = d.ask("S", "🟢 Сводка сейчас")
             elif text in ("/report", "отчёт", "отчет"):
-                view = None
-                try:
-                    png, cap = report.evening_summary(c, self.cfg, title="Отчёт по запросу", full=admin)
-                    view = View("photo", cap, png, kb=home_kb())
-                except Exception as e:  # noqa: BLE001
-                    log.error("отчёт по запросу картинкой: %s", e)
-                if view is None:
-                    view = View("text", report.evening_report(c, self.cfg, title="Отчёт по запросу", full=admin),
-                                kb=home_kb())
+                view = d.ask("R", "Отчёт по объектам")
             elif text == "/status" and admin:
-                view = d.handle(c, chat_id, "C", admin)
+                view = d.ask("C", "🔌 Связь со счётчиками")
             elif text in ("/help", "help", "помощь"):
                 view = View("text", HELP, kb=home_kb())
         self.render(chat_id, view)
@@ -265,25 +262,15 @@ class Bot:
         except Exception as e:  # noqa: BLE001 — в группе у бота может не быть права закреплять
             log.warning("не удалось закрепить справку в %s: %s", chat_id, e)
 
-    def object_names(self):
-        out = []
-        for o in self.cfg["objects"]:
-            if o.get("total") or o.get("parent"):
-                continue
-            kids = [k["name"].split()[-1] for k in self.cfg["objects"] if k.get("parent") == o["id"]]
-            out.append("%s (%s)" % (o["name"], " и ".join(kids)) if kids else o["name"])
-        return ", ".join(out)
-
     def set_profile_texts(self):
         url = self.cfg.get("dashboard_url", "")
+        sites = " и ".join(s["name"] for s in self.cfg["sites"])
         try:
-            self.tg.call("setMyShortDescription", short_description=(
-                "Электроучёт базы, Кардачинская 28. Полная панель (локальная сеть): %s" % url)[:120])
+            self.tg.call("setMyShortDescription", short_description=("Электроучёт: %s." % sites)[:120])
             self.tg.call("setMyDescription", description=(
-                "АСКУЭ базы ООО «РегионСтройСистемы», ул. Кардачинская, 28. Мощность и расход электроэнергии "
-                "по объектам: %s.\n\n"
-                "Полная панель отчётности доступна только в локальной сети базы и офиса: %s\n\n"
-                "Нажмите «Старт», затем «Меню»." % (self.object_names(), url))[:512])
+                "АСКУЭ ООО «РегионСтройСистемы»: мощность и расход электроэнергии. Объекты: %s.\n\n"
+                "Полная панель отчётности по базе доступна только в локальной сети базы и офиса: %s\n\n"
+                "Нажмите «Старт» и выберите объект." % (sites, url))[:512])
         except Exception as e:  # noqa: BLE001
             log.warning("описание бота: %s", e)
 
@@ -295,16 +282,17 @@ class Bot:
         today = now.date().isoformat()
         evening = dt.time.fromisoformat(cfg["reports"]["evening_time"])
         morning = dt.time.fromisoformat(cfg["reports"].get("morning_time", "08:00"))
-        if now.time() >= evening and _state_get(c, "evening_sent") != today:
-            # полный отчёт — администраторам и всем, кто подписался кнопкой в меню
-            full_to = list(dict.fromkeys(self.admins + [s for s in subscribers(c) if s not in self.guards]))
-            self.evening(c, cfg, full_to)
-            if self.guards:
-                self.evening(c, cfg, self.guards, full=False)
-            _state_set(c, "evening_sent", today)
-        if now.time() >= morning and _state_get(c, "morning_sent") != today:
-            self.morning(c, cfg)
-            _state_set(c, "morning_sent", today)
+        for n, (sfx, sc) in enumerate(self.sites):
+            if now.time() >= evening and _state_get(c, "evening_sent" + sfx) != today:
+                # полный отчёт — администраторам и всем, кто подписался на эту площадку; охрана — только первая (база)
+                full_to = list(dict.fromkeys(self.admins + [x for x in subscribers(c, sc["site_id"]) if x not in self.guards]))
+                self.evening(c, sc, full_to)
+                if self.guards and n == 0:
+                    self.evening(c, sc, self.guards, full=False)
+                _state_set(c, "evening_sent" + sfx, today)
+            if now.time() >= morning and _state_get(c, "morning_sent" + sfx) != today:
+                self.morning(c, sc)
+                _state_set(c, "morning_sent" + sfx, today)
         self.alerts(now)
 
     def alerts(self, now):
@@ -359,9 +347,10 @@ class Bot:
                 continue
             last = self.alert_sent.get(o["id"])
             if last is None or time.time() - last > al["repeat_min"] * 60:
-                self.broadcast("🔴 «%s» потребляет %.1f кВт (порог %.1f кВт) уже %d мин. Похоже, не выключен."
+                self.broadcast("🔴 " + next(s["name"] for s in cfg["sites"] if s["id"] == o["site"]) + ": «%s» потребляет %.1f кВт (порог %.1f кВт) уже %d мин. Похоже, не выключен."
                                % (o["name"], kw, thr, al["sustain_min"]),
-                               list(dict.fromkeys(self.admins + self.guards + subscribers(c))), home_kb())
+                               list(dict.fromkeys(self.admins + (self.guards if o["site"] == cfg["sites"][0]["id"] else [])
+                                                  + subscribers(c, o["site"]))), home_kb(o["site"]))
                 self.alert_sent[o["id"]] = time.time()
 
     def run(self):

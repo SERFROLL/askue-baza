@@ -49,20 +49,27 @@ CREATE TABLE IF NOT EXISTS objects (
     night_max_kw real, is_total boolean NOT NULL DEFAULT false, n_terms int NOT NULL DEFAULT 1
 );
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS parent text;
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS site text;   -- площадка (sites в config.yaml)
+ALTER TABLE points ADD COLUMN IF NOT EXISTS site text;
 CREATE TABLE IF NOT EXISTS object_terms (
     object_id text NOT NULL, period int NOT NULL, point text NOT NULL, sign smallint NOT NULL,
     valid_from timestamptz, valid_to timestamptz, n_period int NOT NULL,
     signed boolean NOT NULL DEFAULT false,   -- небаланс: сумма может быть меньше нуля, не обрезать
     PRIMARY KEY (object_id, period, point)
 );
-CREATE TABLE IF NOT EXISTS subscribers (
-    chat_id text PRIMARY KEY, title text, since timestamptz NOT NULL DEFAULT now()
-);
 CREATE TABLE IF NOT EXISTS poll_errors (
     ts    timestamptz NOT NULL DEFAULT now(),
     point text,
     error text
 );
+"""
+
+# Подписка на вечерний отчёт — отдельно по каждой площадке. До 29.12.2026 площадка была одна (k28).
+SUBSCRIBERS = """
+CREATE TABLE IF NOT EXISTS subscribers (chat_id text NOT NULL, title text, since timestamptz NOT NULL DEFAULT now());
+ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS site text NOT NULL DEFAULT 'k28';
+ALTER TABLE subscribers DROP CONSTRAINT IF EXISTS subscribers_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS subscribers_chat_site ON subscribers (chat_id, site);
 """
 
 # {tz} подставляется из config.yaml (проверено регулярным выражением при загрузке)
@@ -119,6 +126,13 @@ def connect(retries=30):
     raise last
 
 
+def ensure_subscribers(conn):
+    """Таблица подписок. Опросчик и бот стартуют одновременно, поэтому — под блокировкой."""
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(9052026)")
+        conn.execute(SUBSCRIBERS)
+
+
 def init(conn, cfg):
     h1, h2 = cfg["reports"]["night_hours"]
     # представления пересоздаются: их состав мог поменяться; object_terms строится из config.yaml заново
@@ -126,19 +140,22 @@ def init(conn, cfg):
         conn.execute("DROP VIEW IF EXISTS %s" % v)
     conn.execute("DROP TABLE IF EXISTS object_terms")
     conn.execute(SCHEMA)
+    ensure_subscribers(conn)
     conn.execute(VIEWS.format(tz=cfg["timezone"], h1=int(h1), h2=int(h2)))
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute("DELETE FROM points")
             for n, p in enumerate(cfg["points"]):
-                cur.execute("INSERT INTO points (id, name, sort) VALUES (%s, %s, %s)", (p["id"], p["name"], n))
+                cur.execute("INSERT INTO points (id, name, sort, site) VALUES (%s, %s, %s, %s)",
+                            (p["id"], p["name"], n, p["site"]))
             cur.execute("DELETE FROM object_terms")
             cur.execute("DELETE FROM objects")
             for n, o in enumerate(cfg["objects"]):
                 terms = parse_terms(o)
-                cur.execute("INSERT INTO objects (id, name, sort, night_max_kw, is_total, n_terms, parent) "
-                            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                            (o["id"], o["name"], n, o.get("night_max_kw"), bool(o.get("total")), len(terms), o.get("parent")))
+                cur.execute("INSERT INTO objects (id, name, sort, night_max_kw, is_total, n_terms, parent, site) "
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            (o["id"], o["name"], n, o.get("night_max_kw"), bool(o.get("total")), len(terms), o.get("parent"),
+                             o["site"]))
                 for k, (vf, vt, pterms) in enumerate(periods(o, cfg["timezone"])):
                     for pid, sign in pterms:
                         cur.execute("INSERT INTO object_terms (object_id, period, point, sign, valid_from, valid_to, n_period, signed) "

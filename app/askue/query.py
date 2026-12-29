@@ -34,7 +34,8 @@ def power_now(conn, cfg, objs, sec=10):
     mm = {r[0]: (r[1], r[2]) for r in _q(conn, """
         SELECT object_id, min(p), max(p) FROM object_power_fast
         WHERE ts > now() - interval '60 seconds' GROUP BY object_id""")}
-    last = _q(conn, "SELECT max(ts) FROM power_fast")[0][0]
+    pids = sorted({pid for t in terms_of(objs).values() for pid, _ in t})
+    last = _q(conn, "SELECT max(ts) FROM power_fast WHERE point = ANY(%s) AND ts > now() - interval '1 day'", (pids,))[0][0]
     out = {}
     bal = {o["id"] for o in objs if o.get("balance")}
     for oid, terms in terms_of(objs).items():
@@ -44,6 +45,13 @@ def power_now(conn, cfg, objs, sec=10):
                 vals[0] = max(0.0, vals[0])
             out[oid] = {"p": vals[0], "ph": vals[1:], "min": mm.get(oid, (None, None))[0], "max": mm.get(oid, (None, None))[1]}
     return out, last
+
+
+def point_power(conn, pids, sec=10):
+    """{точка: (P, P1, P2, P3)} — среднее за sec секунд."""
+    return {r[0]: r[1:] for r in _q(conn, """
+        SELECT point, avg(p), avg(p1), avg(p2), avg(p3) FROM power_fast
+        WHERE point = ANY(%s) AND ts > now() - make_interval(secs => %s) GROUP BY point""", (list(pids), sec))}
 
 
 def power_series(conn, oid, minutes):

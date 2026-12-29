@@ -16,7 +16,7 @@ from .report import _fmt, _head, kwh_rub, tariff_note
 SQL = """
 WITH r AS (
   SELECT point, ts, e_import - lag(e_import) OVER w AS de, ts - lag(ts) OVER w AS gap
-  FROM readings WHERE ts >= %(a)s::timestamptz - interval '15 minutes' AND ts < %(b)s
+  FROM readings WHERE ts >= %(a)s::timestamptz - interval '15 minutes' AND ts < %(b)s AND point = ANY(%(pts)s)
   WINDOW w AS (PARTITION BY point ORDER BY ts)),
 c AS (
   SELECT point, ts, GREATEST(de, 0) AS de, gap, (ts - gap / 2) AT TIME ZONE %(tz)s AS mid FROM r
@@ -60,7 +60,8 @@ def split(conn, cfg, start, end):
     ltz = ZoneInfo(tz)
     off, missing = off_days(cfg, start.astimezone(ltz).date(), end.astimezone(ltz).date())
     with conn.cursor() as cur:
-        cur.execute(SQL, {"a": start, "b": end, "tz": tz, "off": off, "h1": h1, "h2": h2})
+        cur.execute(SQL, {"a": start, "b": end, "tz": tz, "off": off, "h1": h1, "h2": h2,
+                          "pts": [p["id"] for p in cfg["points"]]})
         rows = cur.fetchall()
     energy, hours, t0, t1 = {}, {}, None, None
     for kind, oid, cls, v, a, b in rows:
@@ -84,7 +85,7 @@ def text(conn, cfg, start, end, label):
     energy, hours, t0, t1, missing = split(conn, cfg, start, end)
     lines = _head(cfg, "Рабочее и нерабочее время, %s" % label)
     if t0 is None:
-        lines.append("За этот период данных нет (сбор идёт с 23.11.2026 15:09).")
+        lines.append("За этот период данных нет (сбор идёт с %s)." % cfg["data_since"])
         return "\n".join(lines)
     hw, ho = hours.get("work", 0.0), hours.get("off", 0.0)
     lines[2] = ("Данные с %s по %s. Часов с данными: рабочих %s, нерабочих %s." % (
@@ -118,12 +119,12 @@ WORK_COLOR, OFF_COLOR = "#f2a900", "#3a4a8c"   # полоса долей: жёл
 def summary(conn, cfg, start, end, label):
     """Рабочее / нерабочее время одной таблицей-картинкой с полосой долей. Возвращает (png, подпись) или (None, текст)."""
     from . import charts
-    from .report import _n, tariff
+    from .report import _e, _n, tariff
     tz = ZoneInfo(cfg["timezone"])
     h1, h2 = cfg["reports"].get("work_time", ["08:00", "19:00"])
     energy, hours, t0, t1, missing = split(conn, cfg, start, end)
     if t0 is None:
-        return None, "Рабочее и нерабочее время, %s: за этот период данных нет (сбор идёт с 23.11.2026 15:09)." % label
+        return None, "Рабочее и нерабочее время, %s: за этот период данных нет (сбор идёт с %s)." % (label, cfg["data_since"])
     t = tariff(cfg) or 0
     hw, ho = hours.get("work", 0.0), hours.get("off", 0.0)
     rows = []
@@ -135,8 +136,8 @@ def summary(conn, cfg, start, end, label):
         avg = "%s / %s" % (_fmt(aw, 1) if aw is not None else "—", _fmt(ao, 1) if ao is not None else "—")
         bar = {"bar": [(w / s, WORK_COLOR), (f / s, OFF_COLOR)]} if s > 0.05 else ""
         rows.append((None if o.get("total") else o.get("color"),
-                     [o.get("short") or o["name"], _n(s), _n(s * t) if t else "—", _n(w),
-                      "%s · %d%%" % (_n(f), round(f / s * 100)) if s > 0.5 else _n(f), avg, bar], bool(o.get("total"))))
+                     [o.get("short") or o["name"], _e(s, cfg), _n(s * t) if t else "—", _e(w, cfg),
+                      "%s · %d%%" % (_e(f, cfg), round(f / s * 100)) if s > 0.5 else _e(f, cfg), avg, bar], bool(o.get("total"))))
     sub = "%s: %s – %s" % (label[:1].upper() + label[1:], t0.astimezone(tz).strftime("%d.%m %H:%M"),
                            t1.astimezone(tz).strftime("%d.%m %H:%M"))
     footer = ["Часов с данными: рабочих %s, нерабочих %s." % (_fmt(hw, 0), _fmt(ho, 0)),
@@ -152,11 +153,11 @@ def summary(conn, cfg, start, end, label):
     png = charts.table_png("Рабочее и нерабочее время — %s" % cfg["site"].split(", ", 1)[-1],
                            [(sub, ["Объект", "всего", "₽", "рабочее", "нерабочее", "ср. кВт", "доля"], rows)],
                            footer, [2.5, 1.05, 1.15, 1.15, 1.9, 1.6, 1.25])
-    cap = "Рабочее и нерабочее время, %s." % label
+    cap = "Рабочее и нерабочее время, %s, %s." % (cfg["site_name"], label)
     tot = next((o for o in cfg["objects"] if o.get("total")), None)
     if tot and tot["id"] in energy:
         e = energy[tot["id"]]
         s = e["work"] + e["off"]
         if s > 0.5:
-            cap += " Вся база: %s кВт·ч (%s ₽), нерабочее %d %%." % (_n(s), _n(s * t), round(e["off"] / s * 100))
+            cap += " %s: %s кВт·ч (%s ₽), нерабочее %d %%." % (tot["name"], _e(s, cfg), _n(s * t), round(e["off"] / s * 100))
     return png, cap

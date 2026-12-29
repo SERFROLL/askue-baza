@@ -17,7 +17,7 @@
       "fieldConfig": {"defaults": {"unit": "kwatt", "decimals": 2, "min": 0,
                       "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []},
       "targets": [{"refId": "A", "format": "table", "rawQuery": true, "editorMode": "code",
-        "rawSql": "SELECT p.name AS \"Канал\", avg(f.p) AS \"кВт\"\nFROM power_fast f JOIN points p ON p.id = f.point\nWHERE f.ts > now() - interval '10 seconds'\nGROUP BY p.name, p.sort ORDER BY p.sort"}]
+        "rawSql": "SELECT p.name AS \"Канал\", avg(f.p) AS \"кВт\"\nFROM power_fast f JOIN points p ON p.id = f.point AND p.site = 'k28'\nWHERE f.ts > now() - interval '10 seconds'\nGROUP BY p.name, p.sort ORDER BY p.sort"}]
     },
     {
       "id": 2, "type": "timeseries",
@@ -28,7 +28,7 @@
       "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max", "mean"]},
                   "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"refId": "A", "format": "time_series", "rawQuery": true, "editorMode": "code",
-        "rawSql": "SELECT $__timeGroupAlias(m.ts, $__interval), p.name AS metric, avg(m.p_avg) AS value\nFROM power_1m m JOIN points p ON p.id = m.point\nWHERE $__timeFilter(m.ts)\nGROUP BY 1, p.name ORDER BY 1"}]
+        "rawSql": "SELECT $__timeGroupAlias(m.ts, $__interval), p.name AS metric, avg(m.p_avg) AS value\nFROM power_1m m JOIN points p ON p.id = m.point AND p.site = 'k28'\nWHERE $__timeFilter(m.ts)\nGROUP BY 1, p.name ORDER BY 1"}]
     },
     {
       "id": 3, "type": "timeseries",
@@ -54,7 +54,7 @@
       "gridPos": {"x": 0, "y": 25, "w": 24, "h": 9},
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "askue-pg"},
       "targets": [{"refId": "A", "format": "table", "rawQuery": true, "editorMode": "code",
-        "rawSql": "SELECT DISTINCT ON (p.sort) p.name AS \"Канал\", r.ts AS \"Время\",\n  round(r.i1::numeric,1) AS \"I1, А\", round(r.i2::numeric,1) AS \"I2, А\", round(r.i3::numeric,1) AS \"I3, А\",\n  round(r.p1::numeric,2) AS \"P1, кВт\", round(r.p2::numeric,2) AS \"P2, кВт\", round(r.p3::numeric,2) AS \"P3, кВт\",\n  round(r.pf::numeric,2) AS \"cos φ\",\n  round(r.e_import::numeric,1) AS \"Приём, кВт·ч\", round(r.e_export::numeric,2) AS \"Отдача, кВт·ч\"\nFROM readings r JOIN points p ON p.id = r.point\nWHERE r.ts > now() - interval '1 day'\nORDER BY p.sort, r.ts DESC"}]
+        "rawSql": "SELECT DISTINCT ON (p.sort) p.name AS \"Канал\", r.ts AS \"Время\",\n  round(r.i1::numeric,1) AS \"I1, А\", round(r.i2::numeric,1) AS \"I2, А\", round(r.i3::numeric,1) AS \"I3, А\",\n  round(r.p1::numeric,2) AS \"P1, кВт\", round(r.p2::numeric,2) AS \"P2, кВт\", round(r.p3::numeric,2) AS \"P3, кВт\",\n  round(r.pf::numeric,2) AS \"cos φ\",\n  round(r.e_import::numeric,1) AS \"Приём, кВт·ч\", round(r.e_export::numeric,2) AS \"Отдача, кВт·ч\"\nFROM readings r JOIN points p ON p.id = r.point AND p.site = 'k28'\nWHERE r.ts > now() - interval '1 day'\nORDER BY p.sort, r.ts DESC"}]
     },
     {
       "id": 6, "type": "table",
@@ -62,7 +62,7 @@
       "gridPos": {"x": 0, "y": 34, "w": 12, "h": 8},
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "askue-pg"},
       "targets": [{"refId": "A", "format": "table", "rawQuery": true, "editorMode": "code",
-        "rawSql": "SELECT p.name AS \"Канал\", round((max(r.e_export) - min(r.e_export))::numeric, 3) AS \"Отдача за сутки, кВт·ч\"\nFROM readings r JOIN points p ON p.id = r.point\nWHERE r.ts > now() - interval '1 day'\nGROUP BY p.name, p.sort ORDER BY p.sort"}]
+        "rawSql": "SELECT p.name AS \"Канал\", round((max(r.e_export) - min(r.e_export))::numeric, 3) AS \"Отдача за сутки, кВт·ч\"\nFROM readings r JOIN points p ON p.id = r.point AND p.site = 'k28'\nWHERE r.ts > now() - interval '1 day'\nGROUP BY p.name, p.sort ORDER BY p.sort"}]
     },
     {
       "id": 7, "type": "table",

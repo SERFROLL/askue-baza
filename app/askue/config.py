@@ -45,12 +45,26 @@ def active_points(cfg):
 def load(path=None):
     with open(path or CONFIG_PATH, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    sids = [s["id"] for s in cfg["sites"]]
+    if len(sids) != len(set(sids)) or not all(re.match(r"^[a-z0-9]{1,8}$", s) for s in sids):
+        raise ValueError("sites: id должны быть разными, до 8 латинских букв и цифр")
+    cfg["site"] = cfg["sites"][0]["title"]
+    for g in cfg["gateways"].values():
+        g.setdefault("site", sids[0])
+    for o in cfg["objects"]:
+        o.setdefault("site", sids[0])
+        if o["site"] not in sids:
+            raise ValueError("объект %s: нет площадки %s" % (o["id"], o["site"]))
     ids = [p["id"] for p in cfg["points"]]
     if len(ids) != len(set(ids)):
         raise ValueError("в config.yaml повторяются id точек учёта")
     for p in cfg["points"]:
         if p["gateway"] not in cfg["gateways"]:
             raise ValueError("точка %s: нет шлюза %s" % (p["id"], p["gateway"]))
+        p["site"] = cfg["gateways"][p["gateway"]]["site"]
+        if p["site"] not in sids:
+            raise ValueError("шлюз %s: нет площадки %s" % (p["gateway"], p["site"]))
+    psite = {p["id"]: p["site"] for p in cfg["points"]}
     oids = [o["id"] for o in cfg["objects"]]
     if len(oids) != len(set(oids)):
         raise ValueError("в config.yaml повторяются id объектов")
@@ -61,11 +75,30 @@ def load(path=None):
             for pid, _ in terms:
                 if pid not in ids:
                     raise ValueError("объект %s: нет точки %s" % (o["id"], pid))
+                if psite[pid] != o["site"]:
+                    raise ValueError("объект %s: точка %s — с другой площадки" % (o["id"], pid))
         if not parse_terms(o):
             raise ValueError("объект %s: пустой текущий состав terms" % o["id"])
         if o.get("parent") and o["parent"] not in oids:
             raise ValueError("объект %s: нет родителя %s" % (o["id"], o["parent"]))
     return cfg
+
+
+def for_site(cfg, sid):
+    """Настройки одной площадки: только её точки и объекты. Отчёты и диалог получают такой cfg и другую
+    площадку не видят. Поля площадки: site (заголовок), site_id, site_name, site_icon, data_since, inputs, ..."""
+    s = next(x for x in cfg["sites"] if x["id"] == sid)
+    c = dict(cfg)
+    c.update({k: v for k, v in s.items() if k not in ("id", "name", "icon", "title")})
+    c.update(site=s["title"], site_id=s["id"], site_name=s["name"], site_icon=s.get("icon", ""),
+             objects=[o for o in cfg["objects"] if o["site"] == sid],
+             points=[p for p in cfg["points"] if p["site"] == sid])
+    return c
+
+
+def main_total(cfg):
+    """Итоговый объект площадки («Вся база», «Всё 9 Мая») — не небаланс."""
+    return next((o for o in cfg["objects"] if o.get("total") and not o.get("balance")), None)
 
 
 def objects(cfg, with_total=True):

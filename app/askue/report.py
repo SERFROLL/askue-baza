@@ -50,7 +50,8 @@ def now_power(conn, cfg):
     if not rows:  # быстрых данных нет — берём последние минутные
         rows = _q(conn, """SELECT object_id, avg(p), max(ts) FROM object_power_1m
                            WHERE ts > now() - interval '3 minutes' GROUP BY object_id""")
-    return {r[0]: (r[1], r[2]) for r in rows}
+    ids = {o["id"] for o in cfg["objects"]}
+    return {r[0]: (r[1], r[2]) for r in rows if r[0] in ids}
 
 
 def avg_power(conn, minutes):
@@ -245,6 +246,11 @@ def _n(x):
     return "—" if x is None else "{:,.0f}".format(x).replace(",", " ")
 
 
+def _e(x, cfg):
+    """кВт·ч для таблиц: целое, а на небольших площадках (kwh_decimals) меньше 100 — с десятыми."""
+    return _fmt(x, 1) if x is not None and cfg.get("kwh_decimals") and abs(x) < 100 else _n(x)
+
+
 def morning_summary(conn, cfg):
     """Утренняя сводка одной таблицей-картинкой: прошлые сутки и месяц этих суток (рабочее / нерабочее, ₽).
     Возвращает (png, подпись)."""
@@ -269,8 +275,8 @@ def morning_summary(conn, cfg):
     def row(o, e, last):
         w, f = e.get(o["id"], {}).get("work", 0.0), e.get(o["id"], {}).get("off", 0.0)
         s = w + f
-        cells = [o.get("short") or o["name"], _n(s), _n(s * t) if t else "—", _n(w),
-                 "%s · %d%%" % (_n(f), round(f / s * 100)) if s > 0.5 else _n(f), last(o, s)]
+        cells = [o.get("short") or o["name"], _e(s, cfg), _n(s * t) if t else "—", _e(w, cfg),
+                 "%s · %d%%" % (_e(f, cfg), round(f / s * 100)) if s > 0.5 else _e(f, cfg), last(o, s)]
         return (None if o.get("total") else o.get("color"), cells, bool(o.get("total")))
 
     def vs_usual(o, s):
@@ -283,7 +289,7 @@ def morning_summary(conn, cfg):
     days_m = (t1m - t0m).total_seconds() / 86400 if t0m else 0
 
     def per_day(o, s):
-        return _n(s / days_m) if days_m >= 0.5 else ""
+        return _e(s / days_m, cfg) if days_m >= 0.5 else ""
 
     head = ["Объект", "кВт·ч", "₽", "рабочее", "нерабочее", ""]
     blocks = []
@@ -305,13 +311,13 @@ def morning_summary(conn, cfg):
     png = charts.table_png("Утренняя сводка — %s" % cfg["site"].split(", ", 1)[-1], blocks, footer,
                            [3.1, 1.25, 1.35, 1.35, 1.9, 1.35])
     tot = next((o for o in cfg["objects"] if o.get("total")), None)
-    cap = "Утренняя сводка за %s." % y.strftime("%d.%m.%Y")
+    cap = "Утренняя сводка, %s, за %s." % (cfg["site_name"], y.strftime("%d.%m.%Y"))
     if tot:
         for label, e, ok in (("за сутки", ed, t0d), (MONTHS[y.month - 1] + " с 1-го", em, t0m)):
             if ok is not None:
                 v = e.get(tot["id"], {})
                 s = v.get("work", 0) + v.get("off", 0)
-                cap += " Вся база %s: %s кВт·ч (%s ₽)." % (label, _n(s), _n(s * t))
+                cap += " %s %s: %s кВт·ч (%s ₽)." % (tot["name"], label, _n(s), _n(s * t))
     return png, cap
 
 
@@ -348,14 +354,14 @@ def evening_summary(conn, cfg, title="Вечерний отчёт", full=True):
         elif icon == "⚪":
             unknown += 1
         cells = [o.get("short") or o["name"], _fmt(now_kw, 1) if now_kw is not None else "—",
-                 _fmt(nk, 1) if nk is not None else "—", _n(kwh) + mark,
+                 _fmt(nk, 1) if nk is not None else "—", _e(kwh, cfg) + mark,
                  _n(kwh * t) if t and kwh is not None else "—", (label, color)]
         rows.append((o.get("color"), cells if full else cells[:3] + cells[5:], False))
     for o in cfg["objects"]:
         if o.get("total"):
             kwh, _ = energy.get(o["id"], (None, None))
             kw = cur.get(o["id"])
-            cells = [o["name"], _fmt(kw, 1) if kw is not None else "—", "", _n(kwh),
+            cells = [o["name"], _fmt(kw, 1) if kw is not None else "—", "", _e(kwh, cfg),
                      _n(kwh * t) if t and kwh is not None else "—", ""]
             rows.append((None, cells if full else cells[:3] + cells[5:], True))
     if flagged:
@@ -387,10 +393,10 @@ def evening_summary(conn, cfg, title="Вечерний отчёт", full=True):
         head, widths = head[:3] + head[5:], [3.4, 1.6, 2.2, 2.2]
     png = charts.table_png("%s — %s" % (title, cfg["site"].split(", ", 1)[-1]), [(sub, head, rows)], footer, widths)
     tot = next((o for o in cfg["objects"] if o.get("total")), None)
-    cap = "%s %s. %s" % (title, now.strftime("%d.%m.%Y %H:%M"), verdict)
+    cap = "%s, %s, %s. %s" % (title, cfg["site_name"], now.strftime("%d.%m.%Y %H:%M"), verdict)
     if full and tot and energy.get(tot["id"], (None,))[0] is not None:
         k = energy[tot["id"]][0]
-        cap += " Вся база за сегодня: %s кВт·ч (%s ₽)." % (_n(k), _n(k * t))
+        cap += " %s за сегодня: %s кВт·ч (%s ₽)." % (tot["name"], _e(k, cfg), _n(k * t))
     return png, cap
 
 
@@ -426,9 +432,9 @@ def now_summary(conn, cfg):
                            [("Данные на %s" % at, ["Объект", "сейчас", "обычно ночью", "оценка", "тренд 2 ч"], rows)],
                            footer, [2.9, 1.15, 1.6, 1.6, 2.6])
     tot = next((o for o in cfg["objects"] if o.get("total")), None)
-    cap = "Сводка сейчас, %s." % at
+    cap = "Сводка сейчас, %s, %s." % (cfg["site_name"], at)
     if tot and cur.get(tot["id"], (None,))[0] is not None:
-        cap += " Вся база: %s." % _fmt(cur[tot["id"]][0], 1, "кВт")
+        cap += " %s: %s." % (tot["name"], _fmt(cur[tot["id"]][0], 1, "кВт"))
     cap += (" Обратить внимание: %s." % ", ".join(flagged)) if flagged else ""
     return png, cap
 
@@ -472,7 +478,7 @@ def status_summary(conn, cfg):
                            [("На %s" % dt.datetime.now(tz).strftime("%d.%m.%Y %H:%M:%S"),
                              ["Канал счётчика", "данные", "задержка", "отдача/ч, кВт·ч", "состояние"], rows)],
                            footer, [4.0, 1.4, 1.2, 1.9, 1.8])
-    cap = "Связь со счётчиками: " + ("; ".join(bad) + "." if bad else "все каналы в норме.")
+    cap = "Связь со счётчиками, %s: " % cfg["site_name"] + ("; ".join(bad) + "." if bad else "все каналы в норме.")
     return png, cap
 
 
@@ -509,7 +515,7 @@ def month_start(cfg, months_back=0):
     return dt.datetime.combine(d, dt.time(0), tz)
 
 
-def period_energy(conn, start, end=None):
+def period_energy(conn, cfg, start, end=None):
     """Энергия за период по показаниям счётчиков энергии (как у энергосбыта): по точкам — показания
     на начало и конец периода; по объектам — разность с учётом знаков. Возвращает (points, objects, t0, t1)."""
     end_sql = "AND ts < %s" if end else ""
@@ -520,8 +526,8 @@ def period_energy(conn, start, end=None):
                            WHERE r.point = p.id AND ts >= %%s %s ORDER BY ts LIMIT 1) a ON true
         LEFT JOIN LATERAL (SELECT e_import AS e1, ts AS t1 FROM readings r
                            WHERE r.point = p.id AND ts >= %%s %s ORDER BY ts DESC LIMIT 1) b ON true
-        ORDER BY p.sort""" % (end_sql, end_sql), params + params)
-    rows = _q(conn, "SELECT id, name, is_total FROM objects ORDER BY sort")
+        WHERE p.site = %%s ORDER BY p.sort""" % (end_sql, end_sql), params + params + (cfg["site_id"],))
+    rows = _q(conn, "SELECT id, name, is_total FROM objects WHERE site = %s ORDER BY sort", (cfg["site_id"],))
     kwh = object_kwh(conn, [r[0] for r in rows], start, end)  # с учётом смены состава объектов во времени
     objs = [(oid, name, is_total, kwh.get(oid)) for oid, name, is_total in rows]
     t0 = min([r[4] for r in pts if r[4]], default=None)
@@ -531,7 +537,7 @@ def period_energy(conn, start, end=None):
 
 def period_energy_text(conn, cfg, start, end, title):
     tz = ZoneInfo(cfg["timezone"])
-    pts, objs, t0, t1 = period_energy(conn, start, end)
+    pts, objs, t0, t1 = period_energy(conn, cfg, start, end)
     if t0 is None:
         return "%s: данных нет." % title
     lines = ["<b>%s</b>: данные с %s по %s" % (title, t0.astimezone(tz).strftime("%d.%m %H:%M"), t1.astimezone(tz).strftime("%d.%m %H:%M"))]
@@ -548,14 +554,14 @@ def energy_report(conn, cfg):
     lines.append(period_energy_text(conn, cfg, cur, None, "Текущий месяц"))
     lines.append("")
     lines.append(period_energy_text(conn, cfg, prev, cur, "Прошлый месяц"))
-    pts, _, _, _ = period_energy(conn, cur, None)
+    pts, _, _, _ = period_energy(conn, cfg, cur, None)
     lines.append("")
     lines.append("<b>Показания счётчиков энергии (приём), кВт·ч</b>")
     for pid, name, e0, e1, t0, t1 in pts:
         lines.append("%s: %s → %s" % (name, _fmt(e0, 1), _fmt(e1, 1)))
     lines.append("")
-    lines.append("Для сверки с энергосбытом сравнивайте «Вся база» с коммерческим счётчиком за те же даты. "
-                 "Данные собираются с 23.11.2026 15:09.")
+    lines.append("Для сверки с энергосбытом сравнивайте «%s» с коммерческим счётчиком за те же даты. "
+                 "Данные собираются с %s." % (next(o["name"] for o in cfg["objects"] if o.get("total")), cfg["data_since"]))
     if tariff_note(cfg):
         lines.append(tariff_note(cfg))
     return "\n".join(lines)

@@ -175,10 +175,14 @@ def chart_power(conn, cfg, objs, minutes):
     fig, ax = plt.subplots(figsize=(8, 4.4))
     stats, t_first = {}, None
     single = len(objs) == 1
+    parts = for_stack(objs, cfg)
+    stack = {o["id"]: None for o in parts} if cfg.get("stack_power") and len(parts) > 1 else {}  # слоями
     for n, o in enumerate(objs):
         rows = query.power_series(conn, o["id"], minutes)
         if not rows:
             continue
+        if o["id"] in stack:
+            stack[o["id"]] = (o, _color(o, n), {r[0]: r[1] for r in rows})
         t = [r[0] for r in rows]
         p = [r[1] for r in rows]
         t_first = min(t_first or t[0], t[0])
@@ -187,11 +191,21 @@ def chart_power(conn, cfg, objs, minutes):
             lo = [r[2] if r[2] is not None else r[1] for r in rows]
             hi = [r[3] if r[3] is not None else r[1] for r in rows]
             ax.fill_between(t, lo, hi, color=col, alpha=0.2, lw=0, label="мин–макс (по 2-с данным)")
-        ax.plot(t, p, lw=1.6 if single else 1.4, color=col, label=o["name"], drawstyle="steps-post" if minutes > 15 else "default")
+        if o["id"] not in stack:
+            ax.plot(t, p, lw=1.6 if single else 1.4, color="#111111" if stack else col, zorder=3,
+                    label="%s  %s кВт" % (o["name"], _kw(p[-1])) if stack else o["name"],
+                    drawstyle="steps-post" if minutes > 15 else "default")
         stats[o["id"]] = (sum(p) / len(p), query.power_peak(conn, o["id"], minutes))
+    layers = [v for v in stack.values() if v]
+    if layers:
+        times = sorted({x for _, _, d in layers for x in d})
+        ax.stackplot(times, [[d.get(x) or 0 for x in times] for _, _, d in layers], colors=[c for _, c, _ in layers],
+                     alpha=0.85, lw=0, step="post" if minutes > 15 else None,
+                     labels=["%s  %s кВт" % (o.get("short") or o["name"], _kw(d[max(d)])) for o, _, d in layers])
     step = query.POWER_STEP.get(minutes, 1)
     how = "каждые 2 с" if step == 0 else "средние за %d мин" % step
-    names = objs[0]["name"] if single else "%d объекта(ов)" % len(objs)
+    names = "%s · %s" % (cfg["site_name"], ", ".join(o["name"] for o in parts or objs)
+                         if len(parts or objs) <= 3 else "объектов: %d" % len(parts or objs))
     if single:
         ax.legend(loc="upper left", fontsize=8, ncol=3, frameon=True, framealpha=0.85, edgecolor="none")
     else:
@@ -226,8 +240,8 @@ def chart_energy(cfg, objs, buckets, series, step_min, mode, title):
         for n, o in shown:
             if o.get("total") and len(shown) > 1:
                 ax.step(buckets + [ends[-1]], bars[o["id"]] + [bars[o["id"]][-1]], where="post",
-                        color="#111111" if o["id"] == "total" else (o.get("color") or "#111111"),
-                        ls="-" if o["id"] == "total" else "--", lw=1.4,
+                        color="#111111" if not o.get("balance") else (o.get("color") or "#111111"),
+                        ls="-" if not o.get("balance") else "--", lw=1.4,
                         label="%s  %s кВт·ч" % (o["name"], _kw(sum(bars[o["id"]]))))
         ax.set_ylabel("кВт·ч за %s" % ("час" if step_min == 60 else "сутки" if step_min == 1440 else "%d мин" % step_min))
     if buckets:
